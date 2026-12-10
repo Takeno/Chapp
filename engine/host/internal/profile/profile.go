@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 )
 
-// Version 12 supports targeted recovery of missing stickers.
-const ProtocolVersion = 12
+// Version 13 supports synced chat notification settings and local chat pins.
+const ProtocolVersion = 13
 
 // BuildConfig is the non-secret fingerprint shared by a matching client and daemon.
 var BuildConfig string

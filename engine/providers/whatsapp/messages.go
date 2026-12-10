@@ -16,16 +16,23 @@ import (
 const historyWindow = 30 * 24 * time.Hour
 
 type inbox struct {
-	ctx      context.Context
-	client   *whatsmeow.Client
-	contacts store.ContactStore
-	lids     store.LIDStore
-	emit     func(core.Event)
-	titles   map[string]string
+	ctx         context.Context
+	client      *whatsmeow.Client
+	contacts    store.ContactStore
+	lids        store.LIDStore
+	emit        func(core.Event)
+	titles      map[string]string
+	mutes       map[types.JID]muteObservation
+	muteAliases map[types.JID]types.JID
+	session     *session
 }
 
 func newInbox(ctx context.Context, client *whatsmeow.Client, lids store.LIDStore, emit func(core.Event)) *inbox {
-	return &inbox{ctx: ctx, client: client, contacts: client.Store.Contacts, lids: lids, emit: emit, titles: make(map[string]string)}
+	return &inbox{
+		ctx: ctx, client: client, contacts: client.Store.Contacts, lids: lids, emit: emit,
+		titles: make(map[string]string), mutes: make(map[types.JID]muteObservation),
+		muteAliases: make(map[types.JID]types.JID),
+	}
 }
 
 func (i *inbox) groupName(jid types.JID, title string) {
@@ -33,6 +40,7 @@ func (i *inbox) groupName(jid types.JID, title string) {
 	if jid.Server != types.GroupServer || jid.User == "" || title == "" || title == i.titles[id] {
 		return
 	}
+	i.ensureMute(jid.ToNonAD(), jid)
 	i.titles[id] = title
 	i.emit(core.Event{Provider: providerName, Chat: &core.Chat{ID: id, Title: title}})
 }
@@ -49,6 +57,18 @@ func (i *inbox) receive(evt *events.Message, history bool, title string, history
 	if !ok {
 		return
 	}
+	chatID, _ := types.ParseJID(message.ChatID)
+	nativeChat := evt.Info.Chat
+	if chatID.Server == types.DefaultUserServer && nativeChat.Server == types.DefaultUserServer {
+		alternate := evt.Info.SenderAlt
+		if evt.Info.IsFromMe {
+			alternate = evt.Info.RecipientAlt
+		}
+		if alternate.Server == types.HiddenUserServer && alternate.User != "" {
+			nativeChat = alternate
+		}
+	}
+	i.ensureMute(chatID, nativeChat)
 	event := core.Event{Provider: providerName, Message: &message, History: history, EditOnly: message.Edited}
 	if event.EditOnly {
 		i.emit(event)
@@ -101,6 +121,9 @@ func (i *inbox) contactName(jid types.JID) string {
 }
 
 func (i *inbox) phoneForLID(lid types.JID) types.JID {
+	if i.lids == nil {
+		return types.EmptyJID
+	}
 	phone, _ := i.lids.GetPNForLID(i.ctx, lid)
 	return phone
 }
@@ -109,8 +132,11 @@ func (i *inbox) rememberAlias(lid, phone types.JID) {
 	if lid.Server == types.DefaultUserServer {
 		lid, phone = phone, lid
 	}
-	if lid.Server == types.HiddenUserServer && phone.Server == types.DefaultUserServer && lid.User != "" && phone.User != "" {
-		_ = i.lids.PutLIDMapping(i.ctx, lid.ToNonAD(), phone.ToNonAD())
+	if i.lids != nil && lid.Server == types.HiddenUserServer && phone.Server == types.DefaultUserServer && lid.User != "" && phone.User != "" {
+		lid, phone = lid.ToNonAD(), phone.ToNonAD()
+		if err := i.lids.PutLIDMapping(i.ctx, lid, phone); err == nil {
+			i.reconcileMuteAlias(phone, lid)
+		}
 	}
 }
 
@@ -150,8 +176,12 @@ func (i *inbox) history(data *waHistorySync.HistorySync, now time.Time) {
 			aliases = append(aliases, store.LIDMapping{LID: lid.ToNonAD(), PN: phone.ToNonAD()})
 		}
 	}
-	if len(aliases) > 0 {
-		_ = i.lids.PutManyLIDMappings(i.ctx, aliases)
+	if len(aliases) > 0 && i.lids != nil {
+		if err := i.lids.PutManyLIDMappings(i.ctx, aliases); err == nil {
+			for _, alias := range aliases {
+				i.reconcileMuteAlias(alias.PN, alias.LID)
+			}
+		}
 	}
 	cutoff := now.Add(-historyWindow).Unix()
 	for _, conversation := range data.GetConversations() {
@@ -165,6 +195,9 @@ func (i *inbox) history(data *waHistorySync.HistorySync, now time.Time) {
 		} else if jid.Server == types.DefaultUserServer {
 			lid, _ := types.ParseJID(conversation.GetLidJID())
 			i.rememberAlias(lid, jid)
+		}
+		if data.GetSyncType() != waHistorySync.HistorySync_ON_DEMAND {
+			i.historyMute(jid, phone, conversation.MuteEndTime)
 		}
 		title := firstText(conversation.GetDisplayName(), conversation.GetName())
 		var updates []*events.Message

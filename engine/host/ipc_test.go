@@ -3,13 +3,67 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
 	"chapp/core"
 	"chapp/core/demo"
 )
+
+type halfClosedConnection struct {
+	net.Conn
+	request io.Reader
+}
+
+func (c halfClosedConnection) Read(p []byte) (int, error) { return c.request.Read(p) }
+
+func TestMuteRequestCompletesAfterClientClosesInput(t *testing.T) {
+	store, err := core.OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := demo.Seed(store, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	engine := core.New("demo", store, map[string]core.Provider{"whatsapp": demo.New()})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	changes, unsubscribe := engine.Subscribe()
+	defer unsubscribe()
+	engine.Start(ctx)
+	defer func() { cancel(); engine.Wait() }()
+	select {
+	case <-changes:
+	case <-ctx.Done():
+		t.Fatal("demo provider did not start")
+	}
+
+	server, client := net.Pipe()
+	client.SetReadDeadline(time.Now().Add(2 * time.Second))
+	request := strings.NewReader(`{"id":"mute","method":"setMute","chatID":"giulia","provider":"whatsapp","mutedUntil":-1}` + "\n")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		serveClient(ctx, cancel, halfClosedConnection{Conn: server, request: request}, engine)
+	}()
+	defer func() { client.Close(); <-done }()
+	recv := json.NewDecoder(client)
+	for {
+		var response reply
+		if err := recv.Decode(&response); err != nil {
+			t.Fatalf("client lost mute response after closing stdin: %v", err)
+		}
+		if response.ID == "mute" {
+			if response.Error != "" {
+				t.Fatal(response.Error)
+			}
+			break
+		}
+	}
+}
 
 type slowPhotos struct {
 	*demo.Provider

@@ -23,6 +23,11 @@ final class InboxModel {
         let quote: MessageQuote
     }
 
+    enum ChatPreferenceChange {
+        case pinned(Bool)
+        case mutedUntil(Int64)
+    }
+
     enum ThreadScrollTarget: Hashable {
         case message(String)
         case latest
@@ -53,6 +58,8 @@ final class InboxModel {
     private(set) var hasOpenedSelection = false
     private(set) var isForeground = false
     private(set) var connectionError: String?
+    var chatPreferenceError: String?
+    private(set) var updatingChatPreferences: Set<ChatKey> = []
     private(set) var threadError: String?
     private var sendErrors: [ChatKey: String] = [:]
     var sendError: String? { selection.flatMap { sendErrors[$0] } }
@@ -76,6 +83,7 @@ final class InboxModel {
     @ObservationIgnored private var refreshing = false
     @ObservationIgnored private var queuedRefresh = false
     @ObservationIgnored private var queuedReloadSelected = false
+    @ObservationIgnored private var chatPreferencesAwaitingSnapshot: Set<ChatKey> = []
     @ObservationIgnored private var eventRefresh: Task<Void, Never>?
     @ObservationIgnored private var reconnect: Task<Void, Never>?
     @ObservationIgnored private var retryDelay = 1
@@ -106,9 +114,15 @@ final class InboxModel {
 
     var chats: [Chat] {
         (snapshot?.chats ?? []).filter { chat in
-            (providerFilter == nil || chat.provider == providerFilter)
+            !chat.isPinned && (providerFilter == nil || chat.provider == providerFilter)
                 && (!unreadOnly || chat.unread > 0)
         }
+    }
+
+    var pinnedChats: [Chat] { (snapshot?.chats ?? []).filter(\.isPinned) }
+
+    func nextMuteExpiration(after now: Date) -> Date? {
+        snapshot?.chats.lazy.compactMap { $0.muteExpiration(after: now) }.min()
     }
 
     var selectedChat: Chat? { snapshot?.chats.first { $0.id == selection } }
@@ -150,8 +164,26 @@ final class InboxModel {
 
     func filter(by provider: Provider?) {
         providerFilter = provider
-        if let provider, let selection, selection.provider != provider {
+        if let provider, let chat = selectedChat, chat.provider != provider, !chat.isPinned {
             select(nil)
+        }
+    }
+
+    func updateChatPreference(_ change: ChatPreferenceChange, in chat: ChatKey) async {
+        guard updatingChatPreferences.insert(chat).inserted else { return }
+        do {
+            switch change {
+            case let .pinned(active):
+                _ = try await bridge.request("setPinned", chat: chat, active: active, as: EmptyResult.self)
+            case let .mutedUntil(until):
+                _ = try await bridge.request("setMute", chat: chat, mutedUntil: until, as: EmptyResult.self)
+            }
+            // Keep the menu disabled until a snapshot requested after this acknowledgment arrives.
+            chatPreferencesAwaitingSnapshot.insert(chat)
+            requestRefresh(reloadSelected: false)
+        } catch {
+            updatingChatPreferences.remove(chat)
+            chatPreferenceError = error.localizedDescription
         }
     }
 
@@ -536,7 +568,10 @@ final class InboxModel {
     }
 
     private func refresh(reloadSelected: Bool) async {
+        let preferenceAcknowledgments = chatPreferencesAwaitingSnapshot
+        chatPreferencesAwaitingSnapshot.removeAll()
         defer {
+            updatingChatPreferences.subtract(preferenceAcknowledgments)
             refreshing = false
             if queuedRefresh {
                 queuedRefresh = false
@@ -570,7 +605,7 @@ final class InboxModel {
                 if !queuedRefresh { notificationTarget = nil }
             }
             if previousMode == nil, latest.mode == .demo, selection == nil {
-                select(chats.first)
+                select(pinnedChats.first ?? chats.first)
             } else if let selection, !latest.chats.contains(where: { $0.id == selection }) {
                 select(nil)
             } else if let chat = selectedChat,

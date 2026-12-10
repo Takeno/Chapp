@@ -70,6 +70,10 @@ func (*Provider) SetTyping(ctx context.Context, _ string, _ bool) error {
 	return ctx.Err()
 }
 
+func (*Provider) SetMute(ctx context.Context, _ string, _ int64) error {
+	return ctx.Err()
+}
+
 func (*Provider) MarkRead(ctx context.Context, _ string, _ []core.Message) error {
 	return ctx.Err()
 }

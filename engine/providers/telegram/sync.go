@@ -17,8 +17,10 @@ type recentDialog struct {
 }
 
 func (c *connection) syncRecent(ctx context.Context) error {
+	c.syncMuteDefaults(ctx)
 	dialogs, err := c.recentDialogs(ctx, 0, 40)
 	archived, archiveErr := c.recentDialogs(ctx, 1, 20)
+	c.queueMuteRefresh()
 	syncErr := errors.Join(err, archiveErr)
 	for _, dialog := range append(dialogs, archived...) {
 		if err := ctx.Err(); err != nil {
@@ -35,6 +37,7 @@ func (c *connection) recentDialogs(ctx context.Context, folder, limit int) ([]re
 	request := &tg.MessagesGetDialogsRequest{OffsetPeer: &tg.InputPeerEmpty{}, Limit: limit}
 	request.SetFolderID(folder)
 	asOf := time.Now()
+	muteAsOf := c.mutes.snapshot()
 	result, err := c.client.API().MessagesGetDialogs(ctx, request)
 	if err != nil {
 		return nil, err
@@ -62,6 +65,7 @@ func (c *connection) recentDialogs(ctx context.Context, folder, limit int) ([]re
 		if err := c.persistAccessHash(ctx, entities, dialog.Peer); err != nil && storageErr == nil {
 			storageErr = err
 		}
+		c.observeDialogMute(ctx, entities, dialog, muteAsOf)
 		if title := c.title(ctx, entities, dialog.Peer); title != "" {
 			c.publish(core.Event{Chat: &core.Chat{ID: id, Title: title}})
 		}

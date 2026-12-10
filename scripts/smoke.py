@@ -132,7 +132,13 @@ def smoke(env, directory):
                 assert not chat.get("needsReadSync")
                 break
             cli.wait_change(revision)
-        pid = cli.request("info")["pid"]
+        cli.request("setPinned", **route, active=True)
+        cli.request("setMute", **route, mutedUntil=-1)
+        chat = cli.request("snapshot")["chats"][0]
+        assert chat["pinned"] and chat["mutedUntil"] == -1
+        info = cli.request("info")
+        assert info["protocol"] == 13
+        pid = info["pid"]
         assert len(cli.incoming) == 1
     finally:
         cli.close()
@@ -160,7 +166,12 @@ def smoke(env, directory):
         other = cli.request("messages", **telegram)[-1]
         cli.request("react", **telegram, messageID=other["id"], emoji="🔥")
         assert cli.request("messages", **telegram)[-1]["reactions"] == [dict(emoji="🔥", count=1, mine=True)]
-        assert cli.request("snapshot")["chats"][0]["unread"] == 0
+        chat = cli.request("snapshot")["chats"][0]
+        assert chat["unread"] == 0 and chat["pinned"] and chat["mutedUntil"] == -1
+        cli.request("setMute", **route, mutedUntil=0)
+        cli.request("setPinned", **route, active=False)
+        chat = cli.request("snapshot")["chats"][0]
+        assert not chat.get("pinned") and not chat.get("mutedUntil")
         assert not cli.incoming
         rss = subprocess.check_output(["ps", "-o", "rss=", "-p", str(info["pid"])], text=True)
         # Transfer more than the JSON scanner limit without putting bytes on the socket.

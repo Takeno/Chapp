@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -52,7 +53,7 @@ func OpenStore(dir string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	if _, err = db.Exec(mediaSchema + reactionSchema); err != nil {
+	if _, err = db.Exec(mediaSchema + reactionSchema + chatSettingsSchema); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -145,6 +146,10 @@ func (s *Store) applyEvent(event Event, trackIncoming bool) (*IncomingMessage, b
 	if err = apply(tx, event); err != nil {
 		return nil, false, err
 	}
+	muteChanged, err := applyMute(tx, event)
+	if err != nil {
+		return nil, false, err
+	}
 	reactionsChanged, err := applyReactions(tx, event)
 	if err != nil {
 		return nil, false, err
@@ -155,14 +160,19 @@ func (s *Store) applyEvent(event Event, trackIncoming bool) (*IncomingMessage, b
 		}
 	}
 	if incoming != nil {
-		if err := tx.QueryRow("SELECT title FROM chats WHERE provider=? AND id=?", incoming.Provider, incoming.ChatID).Scan(&incoming.Title); err != nil {
+		var muted bool
+		if err := tx.QueryRow(`SELECT c.title, s.chat IS NOT NULL FROM chats c `+joinActiveMute+
+			" WHERE c.provider=? AND c.id=?", incoming.Provider, incoming.ChatID).Scan(&incoming.Title, &muted); err != nil {
 			return nil, false, err
+		}
+		if muted {
+			incoming = nil
 		}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, false, err
 	}
-	return incoming, reactionsChanged, nil
+	return incoming, reactionsChanged || muteChanged, nil
 }
 
 // SeedOnce writes the demo profile atomically. A restart preserves read markers and replies.
@@ -184,6 +194,9 @@ func (s *Store) SeedOnce(events []Event) error {
 		if err := apply(tx, e); err != nil {
 			return err
 		}
+		if _, err := applyMute(tx, e); err != nil {
+			return err
+		}
 		if _, err := applyReactions(tx, e); err != nil {
 			return err
 		}
@@ -197,10 +210,13 @@ func (s *Store) Chats() ([]ChatRow, error) {
 		COALESCE((SELECT r.unread=0 AND r.receipt_state=0 FROM messages r
 		    WHERE r.provider=c.provider AND r.chat=c.id AND r.outgoing=0
 		    ORDER BY r.ts DESC,r.native_order DESC,r.rowid DESC LIMIT 1),0),
-		(SELECT count(*) FROM messages r WHERE r.provider=c.provider AND r.chat=c.id AND r.unread=1)
+		(SELECT count(*) FROM messages r WHERE r.provider=c.provider AND r.chat=c.id AND r.unread=1),
+		COALESCE(s.muted_until,0), p.chat IS NOT NULL
 		FROM chats c LEFT JOIN messages m ON m.rowid=(SELECT x.rowid FROM messages x
 		WHERE x.provider=c.provider AND x.chat=c.id ORDER BY x.ts DESC,x.native_order DESC,x.rowid DESC LIMIT 1)
 		LEFT JOIN attachments a ON a.provider=m.provider AND a.chat=m.chat AND a.id=m.id
+		LEFT JOIN chat_pins p ON p.provider=c.provider AND p.chat=c.id
+		` + joinActiveMute + `
         ORDER BY COALESCE(m.ts,0) DESC, c.title,c.provider,c.id`)
 	if err != nil {
 		return nil, err
@@ -209,12 +225,29 @@ func (s *Store) Chats() ([]ChatRow, error) {
 	chats := []ChatRow{}
 	for rows.Next() {
 		var c ChatRow
-		if err := rows.Scan(&c.Provider, &c.ID, &c.Title, &c.Preview, &c.Time, &c.MessageRevision, &c.ReadPending, &c.NeedsReadSync, &c.Unread); err != nil {
+		if err := rows.Scan(&c.Provider, &c.ID, &c.Title, &c.Preview, &c.Time, &c.MessageRevision, &c.ReadPending, &c.NeedsReadSync, &c.Unread, &c.MutedUntil, &c.Pinned); err != nil {
 			return nil, err
 		}
 		chats = append(chats, c)
 	}
 	return chats, rows.Err()
+}
+
+func (s *Store) chatIDs(ctx context.Context, provider string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT id FROM chats WHERE provider=?", provider)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 func (s *Store) HasChat(provider, id string) (bool, error) {

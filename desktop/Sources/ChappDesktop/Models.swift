@@ -39,10 +39,23 @@ struct Chat: Decodable, Identifiable {
     let messageRevision: Int64?
     let readPending: Bool?
     let needsReadSync: Bool?
+    let mutedUntil: Int64?
+    let pinned: Bool?
 
     var id: ChatKey { ChatKey(provider: provider, rawID: rawID) }
     var displayTitle: String { title.isEmpty ? "Conversazione senza nome" : title }
     var awaitsReadAcknowledgment: Bool { unread > 0 || needsReadSync == true }
+    var isPinned: Bool { pinned == true }
+
+    func isMuted(at now: Date) -> Bool {
+        mutedUntil == -1 || muteExpiration(after: now) != nil
+    }
+
+    func muteExpiration(after now: Date) -> Date? {
+        guard let mutedUntil, mutedUntil > 0 else { return nil }
+        let expiration = ChatTime.date(mutedUntil)
+        return expiration > now ? expiration : nil
+    }
 
     var typingStatus: String? {
         guard let typing, !typing.isEmpty else { return nil }
@@ -64,6 +77,7 @@ struct Chat: Decodable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case provider, rawID = "id", title, preview, time, unread, typing, messageRevision, readPending, needsReadSync
+        case mutedUntil, pinned
     }
 }
 

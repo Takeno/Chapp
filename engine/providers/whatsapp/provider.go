@@ -34,22 +34,25 @@ type Provider struct {
 	dir string
 	mu  sync.Mutex
 
-	running bool
-	active  *session
-	online  atomic.Bool
+	running     bool
+	active      *session
+	online      atomic.Bool
+	cachedChats []string
 }
 
 var _ core.Provider = (*Provider)(nil)
 
 type session struct {
-	ctx        context.Context
-	client     *whatsmeow.Client
-	refresh    chan struct{}
-	presence   chan struct{}
-	pairing    atomic.Bool
-	ready      atomic.Bool
-	recovering sync.Mutex
-	recovery   atomic.Pointer[stickerRequest]
+	ctx         context.Context
+	client      *whatsmeow.Client
+	refresh     chan struct{}
+	presence    chan struct{}
+	pairing     atomic.Bool
+	ready       atomic.Bool
+	muteTargets sync.Map // Map from normalized chat JIDs to app-state JIDs.
+	muteWrites  chan struct{}
+	recovering  sync.Mutex
+	recovery    atomic.Pointer[stickerRequest]
 }
 
 func New(dir string) *Provider { return &Provider{dir: dir} }
@@ -84,6 +87,7 @@ func (p *Provider) Run(ctx context.Context, emit func(core.Event)) error {
 		return errors.New("WhatsApp è già in esecuzione")
 	}
 	p.running = true
+	cachedChats := p.cachedChats
 	p.mu.Unlock()
 	defer func() {
 		p.mu.Lock()
@@ -106,7 +110,7 @@ func (p *Provider) Run(ctx context.Context, emit func(core.Event)) error {
 	delay := time.Second
 	for ctx.Err() == nil {
 		status("connecting", "Connessione a WhatsApp…", "")
-		err := p.runSession(ctx, db, emit, status)
+		err := p.runSession(ctx, db, cachedChats, emit, status)
 		switch {
 		case ctx.Err() != nil:
 			return nil
@@ -128,7 +132,7 @@ func (p *Provider) Run(ctx context.Context, emit func(core.Event)) error {
 	return nil
 }
 
-func (p *Provider) runSession(parent context.Context, db *sqlstore.Container, emit func(core.Event), status func(string, string, string)) error {
+func (p *Provider) runSession(parent context.Context, db *sqlstore.Container, cachedChats []string, emit func(core.Event), status func(string, string, string)) error {
 	device, err := db.GetFirstDevice(parent)
 	if err != nil {
 		return fmt.Errorf("lettura sessione WhatsApp: %w", err)
@@ -138,10 +142,11 @@ func (p *Provider) runSession(parent context.Context, db *sqlstore.Container, em
 	client := whatsmeow.NewClient(device, nil)
 	client.SetMediaHTTPClient(sdkMediaHTTPClient)
 	client.BackgroundEventCtx = ctx
+	client.EmitAppStateEventsOnFullSync = true
 	client.DisableLoginAutoReconnect = true // Reopen the session just saved by QR pairing.
 	active := &session{
 		ctx: ctx, client: client,
-		refresh: make(chan struct{}, 1), presence: make(chan struct{}, 1),
+		refresh: make(chan struct{}, 1), presence: make(chan struct{}, 1), muteWrites: make(chan struct{}, 1),
 	}
 	active.pairing.Store(deviceID.IsEmpty())
 	incoming := make(chan any, 64)
@@ -156,7 +161,7 @@ func (p *Provider) runSession(parent context.Context, db *sqlstore.Container, em
 		case *events.Connected, *events.Disconnected, events.PermanentDisconnect,
 			*events.Message, *events.Receipt, *events.HistorySync, *events.PairSuccess,
 			*events.ManualLoginReconnect, *events.JoinedGroup, *events.GroupInfo,
-			*events.ChatPresence, *events.PushNameSetting, *events.AppStateSyncComplete:
+			*events.ChatPresence, *events.PushNameSetting, *events.AppStateSyncComplete, *events.Mute:
 			enqueue(event)
 		}
 	})
@@ -181,10 +186,6 @@ func (p *Provider) runSession(parent context.Context, db *sqlstore.Container, em
 			return fmt.Errorf("inizializzazione QR WhatsApp: %w", err)
 		}
 	}
-	if err := client.ConnectContext(ctx); err != nil {
-		status("offline", "Connessione a WhatsApp interrotta. Nuovo tentativo in corso.", "")
-		return errRetry
-	}
 	accountAnnounced := false
 	announceAccount := func() bool {
 		if deviceID.IsEmpty() || ctx.Err() != nil {
@@ -201,6 +202,14 @@ func (p *Provider) runSession(parent context.Context, db *sqlstore.Container, em
 			emit(event)
 		}
 	})
+	messages.session = active
+	if announceAccount() {
+		messages.loadMutes(cachedChats)
+	}
+	if err := client.ConnectContext(ctx); err != nil {
+		status("offline", "Connessione a WhatsApp interrotta. Nuovo tentativo in corso.", "")
+		return errRetry
+	}
 	loadedGroups := false
 	var lastPresence types.Presence
 	publishPresence := func() {
@@ -317,6 +326,8 @@ func (p *Provider) runSession(parent context.Context, db *sqlstore.Container, em
 				if evt.Name == appstate.WAPatchCriticalBlock && lastPresence == "" {
 					publishPresence()
 				}
+			case *events.Mute:
+				messages.applyMute(evt)
 			case *events.HistorySync:
 				messages.history(evt.Data, time.Now())
 			case []*types.GroupInfo:

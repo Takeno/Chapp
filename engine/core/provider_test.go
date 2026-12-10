@@ -15,6 +15,7 @@ var (
 	_ core.TypingProvider   = (core.Provider)(nil)
 	_ core.ReadProvider     = (core.Provider)(nil)
 	_ core.ReactionProvider = (core.Provider)(nil)
+	_ core.MuteProvider     = (core.Provider)(nil)
 )
 
 // Use an unfamiliar network name to exercise the full engine without a real account.
@@ -38,6 +39,9 @@ func (*testNetwork) SetReaction(context.Context, core.Message, string) (*core.Re
 	panic("unexpected reaction")
 }
 func (*testNetwork) Auth(context.Context, string) error { panic("unexpected auth") }
+func (*testNetwork) SetMute(context.Context, string, int64) error {
+	panic("unexpected mute change")
+}
 func (p *testNetwork) SetTyping(ctx context.Context, id string, active bool) error {
 	if id != "room" {
 		return errors.New("incorrect typing route")

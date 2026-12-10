@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"chapp/core"
@@ -21,21 +22,30 @@ import (
 const providerName = "telegram"
 
 type Provider struct {
-	dir        string
-	mu         sync.Mutex
-	running    bool
-	connection *connection
-	pending    *authPrompt
+	dir         string
+	mu          sync.Mutex
+	running     bool
+	connection  *connection
+	pending     *authPrompt
+	cachedChats []string
 }
 
 type connection struct {
-	client      *user.User
-	cache       *peers.InmemoryCache
-	storage     *updates.FileStorage
-	emit        func(core.Event)
-	avatarMu    sync.Mutex
-	avatarHints map[string]avatarHint
-	outboxReads chan outboxRead
+	client        *user.User
+	cache         *peers.InmemoryCache
+	storage       *updates.FileStorage
+	emit          func(core.Event)
+	avatarMu      sync.Mutex
+	avatarHints   map[string]avatarHint
+	outboxReads   chan outboxRead
+	runCtx        context.Context
+	mutes         muteState
+	muteBind      sync.Once
+	muteConnected atomic.Bool
+	muteRefresh   chan struct{}
+	muteWrites    chan struct{}
+	muteLookups   chan struct{}
+	muteRetryAt   atomic.Int64
 }
 
 var _ core.Provider = (*Provider)(nil)
@@ -49,6 +59,7 @@ func (p *Provider) Run(ctx context.Context, emit func(core.Event)) error {
 		return errors.New("Telegram è già in esecuzione")
 	}
 	p.running = true
+	cached := p.cachedChats
 	p.mu.Unlock()
 	defer func() {
 		p.mu.Lock()
@@ -78,6 +89,13 @@ func (p *Provider) Run(ctx context.Context, emit func(core.Event)) error {
 	}()
 	defer func() { stopReads(); <-readsDone }()
 	conn.publish(core.Event{Status: &core.Status{State: "ready", Detail: "Sincronizzazione delle conversazioni recenti…"}})
+	muteCtx, stopMutes := context.WithCancel(ctx)
+	mutesDone := make(chan struct{})
+	go func() {
+		defer close(mutesDone)
+		conn.runMuteRefresh(muteCtx, cached)
+	}()
+	defer func() { stopMutes(); <-mutesDone }()
 	syncCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	err = conn.syncRecent(syncCtx)
 	cancel()
@@ -102,9 +120,13 @@ func (p *Provider) startConnection(ctx context.Context, emit func(core.Event), c
 
 	dispatcher := tg.NewUpdateDispatcher()
 	conn := &connection{
-		cache:   &peers.InmemoryCache{},
-		storage: updates.NewFileStorage(filepath.Join(p.dir, user.UpdatesFile)),
-		emit:    emit,
+		cache:       &peers.InmemoryCache{},
+		storage:     updates.NewFileStorage(filepath.Join(p.dir, user.UpdatesFile)),
+		emit:        emit,
+		runCtx:      ctx,
+		muteRefresh: make(chan struct{}, 1),
+		muteWrites:  make(chan struct{}, 1),
+		muteLookups: make(chan struct{}, 1),
 	}
 	dispatcher.OnNewMessage(func(ctx context.Context, entities tg.Entities, update *tg.UpdateNewMessage) error {
 		conn.publishMessage(ctx, entities, update.Message, core.Event{})
@@ -125,8 +147,12 @@ func (p *Provider) startConnection(ctx context.Context, emit func(core.Event), c
 	registerReactions(dispatcher, conn.publish)
 	conn.registerTyping(dispatcher)
 	conn.registerOutboxReads(dispatcher)
+	conn.registerMutes(dispatcher)
 	client, err := user.New(creds.id, creds.hash, user.Options{
-		Client:  gotd.Options{SessionStorage: sessionFile(filepath.Join(p.dir, user.SessionFile))},
+		Client: gotd.Options{
+			SessionStorage:    sessionFile(filepath.Join(p.dir, user.SessionFile)),
+			OnConnectionState: conn.onMuteConnect,
+		},
 		Dir:     p.dir,
 		Handler: dispatcher,
 		Updates: updates.Config{Storage: conn.storage, AccessHasher: conn.storage},

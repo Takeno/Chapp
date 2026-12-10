@@ -29,6 +29,7 @@ final class EngineBridge {
         let messageID: String?
         let replyToID: String?
         let active: Bool?
+        var mutedUntil: Int64?
         var uploadID: String?
         var fileName: String?
     }
@@ -82,13 +83,16 @@ final class EngineBridge {
         replyToID: String? = nil,
         uploadID: String? = nil,
         fileName: String? = nil,
+        active: Bool? = nil,
+        mutedUntil: Int64? = nil,
         as _: Result.Type
     ) async throws -> Result {
         if session == nil { try start() }
         guard let session else { throw Failure.stopped }
         let request = Request(id: UUID().uuidString, method: method, provider: chat?.provider ?? provider,
                               chatID: chat?.rawID, text: text, throughID: throughID, messageID: messageID,
-                              replyToID: replyToID, active: nil, uploadID: uploadID, fileName: fileName)
+                              replyToID: replyToID, active: active, mutedUntil: mutedUntil,
+                              uploadID: uploadID, fileName: fileName)
         let data = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
             let timeout = Task { [weak self] in
                 do { try await Task.sleep(for: .seconds(method == "media" || method == "sendMedia" ? 125 : 50)) } catch { return }

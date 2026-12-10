@@ -50,6 +50,10 @@ struct EngineBridgeTests {
         _ = try await bridge.request("send", chat: chat, text: "prima riga\nseconda riga", as: EmptyResult.self)
 
         _ = try await bridge.request("read", chat: chat, throughID: "m1", as: EmptyResult.self)
+        _ = try await bridge.request("setMute", chat: chat, mutedUntil: -1, as: EmptyResult.self)
+        _ = try await bridge.request("setMute", chat: chat, mutedUntil: 0, as: EmptyResult.self)
+        _ = try await bridge.request("setPinned", chat: chat, active: true, as: EmptyResult.self)
+        _ = try await bridge.request("setPinned", chat: chat, active: false, as: EmptyResult.self)
         bridge.setForeground(true)
         bridge.setTyping(true, chat: chat)
         bridge.setTyping(false, chat: chat)
@@ -82,6 +86,8 @@ struct EngineBridgeTests {
     foreground=0
     typing=0
     avatars=0
+    mutes=0
+    pins=0
     while IFS= read -r line; do
       id=$(printf '%s\n' "$line" | sed -E 's/.*"id":"([^"]+)".*/\1/')
       case "$line" in
@@ -114,6 +120,27 @@ struct EngineBridgeTests {
         ;;
       *'"method":"read"'*)
         case "$line" in *'"throughID":"m1"'*) ;; *) exit 2 ;; esac
+        printf '{"id":"%s","result":{}}\n' "$id"
+        ;;
+      *'"method":"setMute"'*|*'"method":"setPinned"'*)
+        case "$line" in *'"chatID":"demo-chat"'*) ;; *) exit 2 ;; esac
+        case "$line" in *'"provider":"telegram"'*) ;; *) exit 2 ;; esac
+        case "$line" in
+          *'"method":"setMute"'*)
+            case "$line:$mutes" in
+              *'"mutedUntil":-1'*':0') mutes=1 ;;
+              *'"mutedUntil":0'*':1') mutes=2 ;;
+              *) exit 2 ;;
+            esac
+            ;;
+          *'"method":"setPinned"'*)
+            case "$line:$pins" in
+              *'"active":true'*':0') pins=1 ;;
+              *'"active":false'*':1') pins=2 ;;
+              *) exit 2 ;;
+            esac
+            ;;
+        esac
         printf '{"id":"%s","result":{}}\n' "$id"
         ;;
       *'"method":"foreground"'*)

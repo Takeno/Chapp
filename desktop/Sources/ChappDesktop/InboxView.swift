@@ -4,8 +4,17 @@ import SwiftUI
 struct InboxView: View {
     @Bindable var model: InboxModel
     @State private var composerFocusRequest: UUID?
+    @State private var muteClock = Date.now
+
+    private struct MuteSchedule: Equatable {
+        let now: Date
+        let nextExpiration: Date?
+    }
+
+    private static let chatRowSpacing: CGFloat = 4
 
     var body: some View {
+        let muteSchedule = MuteSchedule(now: muteClock, nextExpiration: model.nextMuteExpiration(after: muteClock))
         HStack(spacing: 0) {
             accountRail
             inbox.frame(width: 328)
@@ -17,8 +26,28 @@ struct InboxView: View {
         .sheet(item: $model.accountSheet) { provider in
             AccountSheet(provider: provider, model: model)
         }
+        .alert("Impossibile aggiornare la conversazione",
+               isPresented: Binding(get: { model.chatPreferenceError != nil }, set: {
+                   if !$0 { model.chatPreferenceError = nil }
+               }),
+               presenting: model.chatPreferenceError) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { error in
+            Text(error)
+        }
+        .task(id: muteSchedule) {
+            guard let expiration = muteSchedule.nextExpiration else { return }
+            do {
+                try await Task.sleep(for: .seconds(max(0, expiration.timeIntervalSinceNow)))
+                if !Task.isCancelled { muteClock = .now }
+            } catch {}
+        }
         .onAppear { model.setForeground(NSApp.isActive) }
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemClockDidChange)) { _ in
+            muteClock = .now
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            muteClock = .now
             model.setForeground(true)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
@@ -110,36 +139,20 @@ struct InboxView: View {
 
     private var inbox: some View {
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 15) {
-                HStack(alignment: .center) {
-                    Text(model.providerFilter?.name ?? "Messaggi")
-                        .font(.system(size: 31, weight: .semibold))
-                        .tracking(-1.05)
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer(minLength: 8)
-                    if model.snapshot?.mode == .demo { demoBadge }
-                }
-                HStack(spacing: 5) {
-                    filterButton("Tutte", unreadOnly: false)
-                    filterButton("Da leggere", unreadOnly: true)
-                    Spacer()
-                    if let provider = model.providerFilter, model.snapshot?.mode == .live {
-                        Button {
-                            model.manage(provider)
-                        } label: {
-                            Image(systemName: "person.crop.circle")
-                                .font(.system(size: 17))
-                                .foregroundStyle(Theme.accent)
-                        }
-                        .buttonStyle(.plain)
-                        .help("Gestisci \(provider.name)")
-                        .accessibilityLabel("Gestisci \(provider.name)")
-                    }
-                }
+            HStack(alignment: .center) {
+                Text(model.providerFilter?.name ?? "Messaggi")
+                    .font(.system(size: 31, weight: .semibold))
+                    .tracking(-1.05)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                if model.snapshot?.mode == .demo { demoBadge }
             }
             .padding(.horizontal, 22)
             .padding(.top, 45)
-            .padding(.bottom, 14)
+            .padding(.bottom, 15)
+
+            pinnedSection
+            inboxFilters
 
             if let error = model.connectionError {
                 HStack(alignment: .center, spacing: 8) {
@@ -163,6 +176,50 @@ struct InboxView: View {
             statusFooter
         }
         .background(Theme.list)
+    }
+
+    private var inboxFilters: some View {
+        HStack(spacing: 5) {
+            filterButton("Tutte", unreadOnly: false)
+            filterButton("Da leggere", unreadOnly: true)
+            Spacer()
+            if let provider = model.providerFilter, model.snapshot?.mode == .live {
+                Button {
+                    model.manage(provider)
+                } label: {
+                    Image(systemName: "person.crop.circle")
+                        .font(.system(size: 17))
+                        .foregroundStyle(Theme.accent)
+                }
+                .buttonStyle(.plain)
+                .help("Gestisci \(provider.name)")
+                .accessibilityLabel("Gestisci \(provider.name)")
+            }
+        }
+        .padding(.horizontal, 22)
+        .padding(.bottom, 14)
+    }
+
+    @ViewBuilder
+    private var pinnedSection: some View {
+        let chats = model.pinnedChats
+        if !chats.isEmpty {
+            let visibleRows = min(chats.count, 3)
+            VStack(alignment: .leading, spacing: 5) {
+                Label("Fissate", systemImage: "pin")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Theme.secondary)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, 22)
+                ScrollView {
+                    chatRows(chats)
+                }
+                .scrollIndicators(chats.count > visibleRows ? .visible : .hidden)
+                .frame(height: CGFloat(visibleRows) * ChatRow.height + CGFloat(visibleRows - 1) * Self.chatRowSpacing)
+                .accessibilityLabel("Conversazioni fissate")
+            }
+            .padding(.bottom, 12)
+        }
     }
 
     private var demoBadge: some View {
@@ -198,7 +255,13 @@ struct InboxView: View {
             if model.chats.isEmpty {
                 VStack(spacing: 0) {
                     Spacer()
-                    if model.unreadOnly {
+                    if !model.pinnedChats.isEmpty {
+                        Text(model.unreadOnly ? "Nessun’altra conversazione da leggere" : "Nessun’altra conversazione")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 22)
+                    } else if model.unreadOnly {
                         EmptyPanel(symbol: "checkmark", title: "Tutto letto",
                                    message: "Qui appariranno le conversazioni con messaggi da leggere.")
                     } else {
@@ -214,17 +277,8 @@ struct InboxView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 4) {
-                        ForEach(model.chats) { chat in
-                            ChatRow(chat: chat, model: model, selected: model.selection == chat.id,
-                                    typing: model.connectionError == nil ? chat.typingStatus : nil) {
-                                model.select(chat, userInitiated: true)
-                                composerFocusRequest = UUID()
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 10)
+                    chatRows(model.chats)
+                        .padding(.bottom, 10)
                 }
                 .accessibilityLabel("Conversazioni")
             }
@@ -234,6 +288,20 @@ struct InboxView: View {
         } else {
             Spacer()
         }
+    }
+
+    private func chatRows(_ chats: [Chat]) -> some View {
+        LazyVStack(spacing: Self.chatRowSpacing) {
+            ForEach(chats) { chat in
+                ChatRow(chat: chat, model: model, selected: model.selection == chat.id,
+                        muted: chat.isMuted(at: max(muteClock, .now)),
+                        typing: model.connectionError == nil ? chat.typingStatus : nil) {
+                    model.select(chat, userInitiated: true)
+                    composerFocusRequest = UUID()
+                }
+            }
+        }
+        .padding(.horizontal, 12)
     }
 
     private var statusFooter: some View {
@@ -308,9 +376,14 @@ struct InboxView: View {
 }
 
 private struct ChatRow: View {
+    private static let avatarSize: CGFloat = 42
+    private static let verticalPadding: CGFloat = 10
+    static var height: CGFloat { avatarSize + 2 * verticalPadding }
+
     let chat: Chat
     let model: InboxModel
     let selected: Bool
+    let muted: Bool
     let typing: String?
     let action: () -> Void
 
@@ -324,7 +397,7 @@ private struct ChatRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                PeerAvatar(peer: chat.id, name: chat.displayTitle, size: 42, model: model)
+                PeerAvatar(peer: chat.id, name: chat.displayTitle, size: Self.avatarSize, model: model)
                     .overlay(alignment: .bottomTrailing) {
                         ProviderMark(provider: chat.provider, size: 17)
                             .padding(2)
@@ -333,9 +406,18 @@ private struct ChatRow: View {
                     }
 
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(chat.displayTitle)
-                        .font(.system(size: 13, weight: .semibold))
-                        .lineLimit(1)
+                    HStack(spacing: 5) {
+                        Text(chat.displayTitle)
+                            .font(.system(size: 13, weight: .semibold))
+                            .lineLimit(1)
+                        if muted {
+                            Image(systemName: "bell.slash")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(Theme.secondary)
+                                .help("Notifiche silenziate")
+                                .accessibilityHidden(true)
+                        }
+                    }
                     Text(summary)
                         .font(.system(size: 12, weight: typing != nil || chat.unread > 0 ? .medium : .regular))
                         .foregroundStyle(typing != nil ? Theme.accent : Theme.secondary)
@@ -364,7 +446,7 @@ private struct ChatRow: View {
                 .frame(height: 34)
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .padding(.vertical, Self.verticalPadding)
             .background(selected ? Theme.selection : hovered ? Theme.selection.opacity(0.44) : .clear,
                         in: RoundedRectangle(cornerRadius: 12))
             .contentShape(Rectangle())
@@ -373,7 +455,57 @@ private struct ChatRow: View {
         .onHover { hovered = $0 }
         .accessibilityLabel(Text([chat.displayTitle, chat.provider.name, summary, ChatTime.inbox(chat.time)]
             .filter { !$0.isEmpty }.joined(separator: ", ")))
-        .accessibilityValue(chat.unread > 0 ? "\(chat.unread) da leggere" : "")
+        .accessibilityValue(accessibilityStatus)
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .contextMenu { chatActions }
+    }
+
+    private var accessibilityStatus: String {
+        [
+            chat.isPinned ? "Fissata" : nil,
+            muted ? "Notifiche silenziate" : nil,
+            chat.unread > 0 ? "\(chat.unread) da leggere" : nil
+        ].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    @ViewBuilder
+    private var chatActions: some View {
+        let pending = model.updatingChatPreferences.contains(chat.id)
+        Button {
+            changePreference(.pinned(!chat.isPinned))
+        } label: {
+            Label(chat.isPinned ? "Rimuovi dalle fissate" : "Fissa in alto",
+                  systemImage: chat.isPinned ? "pin.slash" : "pin")
+        }
+        .disabled(pending)
+
+        Divider()
+
+        Menu {
+            Button("1 ora") { mute(for: 3_600) }
+            Button("8 ore") { mute(for: 8 * 3_600) }
+            Button("1 settimana") { mute(for: 7 * 24 * 3_600) }
+            Button("Sempre") { changePreference(.mutedUntil(-1)) }
+        } label: {
+            Label("Silenzia", systemImage: "bell.slash")
+        }
+        .disabled(pending)
+
+        if muted {
+            Button {
+                changePreference(.mutedUntil(0))
+            } label: {
+                Label("Riattiva notifiche", systemImage: "bell")
+            }
+            .disabled(pending)
+        }
+    }
+
+    private func mute(for seconds: Int64) {
+        changePreference(.mutedUntil(Int64(Date.now.timeIntervalSince1970) + seconds))
+    }
+
+    private func changePreference(_ change: InboxModel.ChatPreferenceChange) {
+        Task { await model.updateChatPreference(change, in: chat.id) }
     }
 }

@@ -2,7 +2,7 @@ package core
 
 const incomingQueueSize = 1024
 
-// IncomingMessage describes a committed live incoming message.
+// IncomingMessage describes a committed live incoming message eligible for a desktop alert.
 type IncomingMessage struct {
 	Provider  string `json:"provider"`
 	ChatID    string `json:"chatID"`

@@ -46,6 +46,18 @@ func parseChatID(value string) tg.PeerClass {
 }
 
 func (c *connection) inputPeer(ctx context.Context, peer tg.PeerClass) (tg.InputPeerClass, error) {
+	input, err := c.cachedInputPeer(ctx, peer)
+	if input != nil || err != nil {
+		return input, err
+	}
+	resolved, err := c.client.Peers().ResolvePeer(ctx, peer)
+	if err != nil {
+		return nil, err
+	}
+	return resolved.InputPeer(), nil
+}
+
+func (c *connection) cachedInputPeer(ctx context.Context, peer tg.PeerClass) (tg.InputPeerClass, error) {
 	self := c.client.ID()
 	switch peer := peer.(type) {
 	case *tg.PeerUser:
@@ -70,11 +82,7 @@ func (c *connection) inputPeer(ctx context.Context, peer tg.PeerClass) (tg.Input
 			return &tg.InputPeerChannel{ChannelID: peer.ChannelID, AccessHash: hash}, nil
 		}
 	}
-	resolved, err := c.client.Peers().ResolvePeer(ctx, peer)
-	if err != nil {
-		return nil, err
-	}
-	return resolved.InputPeer(), nil
+	return nil, nil
 }
 
 func (c *connection) name(ctx context.Context, entities tg.Entities, peer tg.PeerClass) string {
@@ -120,6 +128,9 @@ func (c *connection) title(ctx context.Context, entities tg.Entities, peer tg.Pe
 
 func (c *connection) publishMessage(ctx context.Context, entities tg.Entities, value tg.MessageClass, event core.Event) {
 	if normalized := c.messageEvent(ctx, entities, value, event); normalized.Message != nil || len(normalized.Reactions) != 0 {
+		if message, ok := value.(*tg.Message); ok && normalized.Message != nil && !message.Out && !event.EditOnly {
+			c.syncMessageMute(ctx, entities, message.PeerID)
+		}
 		c.publish(normalized)
 	}
 }

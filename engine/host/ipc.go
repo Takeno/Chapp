@@ -45,7 +45,7 @@ func serveClient(parent context.Context, stop context.CancelFunc, conn net.Conn,
 	ctx, cancel := context.WithCancel(parent)
 	updates, unsubscribe := engine.Subscribe()
 	incoming, incomingDone, unsubscribeIncoming := engine.SubscribeIncoming()
-	var background sync.WaitGroup
+	var background, requests sync.WaitGroup
 	foreground := false
 	context.AfterFunc(ctx, func() { conn.Close() })
 	defer func() {
@@ -53,6 +53,7 @@ func serveClient(parent context.Context, stop context.CancelFunc, conn net.Conn,
 		conn.Close()
 		unsubscribeIncoming()
 		unsubscribe()
+		requests.Wait()
 		background.Wait()
 		if foreground {
 			engine.Foreground(parent, false)
@@ -135,12 +136,12 @@ func serveClient(parent context.Context, stop context.CancelFunc, conn net.Conn,
 			stop()
 			return
 		}
-		// Fetches must not block activity and other conversations. Keep mutations
-		// like react in wire order on each client.
-		if req.Method == "avatar" || req.Method == "media" || req.Method == "sendMedia" || req.Method == "refreshReactions" || req.Method == "recoverSticker" {
+		// Slow requests must not block activity and other conversations.
+		// Core serializes mute writes to the same conversation.
+		if req.Method == "avatar" || req.Method == "media" || req.Method == "sendMedia" || req.Method == "refreshReactions" || req.Method == "recoverSticker" || req.Method == "setMute" {
 			select {
 			case slots <- struct{}{}:
-				background.Go(func() {
+				requests.Go(func() {
 					defer func() { <-slots }()
 					if handle(req) != nil {
 						cancel()
@@ -156,5 +157,10 @@ func serveClient(parent context.Context, stop context.CancelFunc, conn net.Conn,
 		if handle(req) != nil {
 			return
 		}
+	}
+	if reader.Err() == nil {
+		// The CLI can close its write half after its last request and keep
+		// reading. Give those requests time to send their responses.
+		requests.Wait()
 	}
 }

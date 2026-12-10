@@ -28,6 +28,8 @@ type Engine struct {
 	foreground      int
 	reacting        map[reactionKey]chan struct{}
 	reactionRefresh map[chatKey]time.Time
+	muteMu          sync.Mutex
+	muteWrites      map[chatKey]*muteWrite
 }
 
 func New(mode string, store *Store, providers map[string]Provider) *Engine {
@@ -41,6 +43,7 @@ func New(mode string, store *Store, providers map[string]Provider) *Engine {
 		composers:       make(map[chatKey]map[string]*participant),
 		reacting:        make(map[reactionKey]chan struct{}),
 		reactionRefresh: make(map[chatKey]time.Time),
+		muteWrites:      make(map[chatKey]*muteWrite),
 	}
 	for key, p := range providers {
 		if source, ok := p.(AvatarProvider); ok {
@@ -60,6 +63,16 @@ func (e *Engine) Start(ctx context.Context) {
 			defer disconnect()
 			var eventMu sync.Mutex
 			nativeID := ""
+			if receiver, ok := p.(CachedChatReceiver); ok {
+				ids, err := e.store.chatIDs(session, name)
+				if err != nil {
+					if session.Err() == nil {
+						e.receive(Event{Provider: name, Status: &Status{State: "error", Detail: "Lettura della cache locale fallita"}})
+					}
+					return
+				}
+				receiver.SetCachedChats(ids)
+			}
 			err := p.Run(session, func(event Event) {
 				eventMu.Lock()
 				defer eventMu.Unlock()
@@ -78,8 +91,11 @@ func (e *Engine) Start(ctx context.Context) {
 				if event.Status != nil && event.Status.State == "auth" {
 					nativeID = ""
 				}
-				if e.Mode == "live" && nativeID == "" && (event.Chat != nil || event.Message != nil || event.Read != nil || event.Typing != nil || len(event.Reactions) > 0 || (event.Status != nil && event.Status.State == "ready")) {
-					return
+				if e.Mode == "live" && nativeID == "" {
+					if event.Status == nil || event.Status.State == "ready" {
+						return
+					}
+					event = Event{Provider: name, Status: event.Status}
 				}
 				e.receive(event)
 			})
@@ -124,10 +140,10 @@ func (e *Engine) notify() {
 func (e *Engine) receive(event Event) {
 	var incoming *IncomingMessage
 	hasMessageData := event.Chat != nil || event.Message != nil || event.Read != nil
-	if hasMessageData || len(event.Reactions) > 0 {
+	if hasMessageData || len(event.Reactions) > 0 || event.Mute != nil {
 		var err error
 		var changed bool
-		incoming, changed, err = e.store.applyEvent(event, true)
+		incoming, changed, err = e.applyProviderEvent(event)
 		if err == nil && !hasMessageData && !changed && event.Status == nil && event.Typing == nil {
 			return
 		}
@@ -149,7 +165,7 @@ func (e *Engine) receive(event Event) {
 	if m := event.Message; m != nil && !m.Outgoing && !event.History && !event.EditOnly {
 		e.typingLocked(event.Provider, Typing{ChatID: m.ChatID, SenderID: m.SenderID})
 	}
-	if event.Typing != nil && !e.typingLocked(event.Provider, *event.Typing) && event.Status == nil && !hasMessageData && len(event.Reactions) == 0 {
+	if event.Typing != nil && !e.typingLocked(event.Provider, *event.Typing) && event.Status == nil && !hasMessageData && event.Mute == nil && len(event.Reactions) == 0 {
 		return
 	}
 	if incoming != nil {
@@ -188,6 +204,7 @@ type Request struct {
 	Emoji      *string  `json:"emoji,omitempty"`
 	ThroughID  string   `json:"throughID,omitempty"`
 	Active     *bool    `json:"active,omitempty"`
+	MutedUntil *int64   `json:"mutedUntil,omitempty"`
 	UploadID   string   `json:"uploadID,omitempty"`
 	FileName   string   `json:"fileName,omitempty"`
 }
@@ -220,7 +237,7 @@ func (e *Engine) Handle(ctx context.Context, req Request) (any, error) {
 			return nil, errors.New("Inserisci il valore richiesto")
 		}
 		return struct{}{}, p.Auth(ctx, req.Text)
-	case "messages", "recoverSticker", "media", "prepareMedia", "sendMedia", "send", "edit", "read", "typing", "react", "refreshReactions":
+	case "messages", "recoverSticker", "media", "prepareMedia", "sendMedia", "send", "edit", "read", "typing", "react", "refreshReactions", "setMute", "setPinned":
 		known, err := e.store.HasChat(req.Provider, req.ChatID)
 		if err != nil {
 			return nil, err
@@ -232,6 +249,10 @@ func (e *Engine) Handle(ctx context.Context, req Request) (any, error) {
 		return nil, errors.New("Comando sconosciuto")
 	}
 	switch req.Method {
+	case "setMute":
+		return struct{}{}, e.setMute(ctx, p, req)
+	case "setPinned":
+		return struct{}{}, e.setPinned(ctx, req)
 	case "recoverSticker":
 		return struct{}{}, e.recoverSticker(ctx, p, req)
 	case "react":

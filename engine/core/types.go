@@ -80,6 +80,13 @@ type Status struct {
 	Challenge string `json:"challenge"`
 }
 
+// MuteUpdate carries the provider's chat notification setting. Until is Unix
+// seconds, 0 to clear the mute, or -1 to mute indefinitely.
+type MuteUpdate struct {
+	ChatID string
+	Until  int64
+}
+
 type Event struct {
 	AccountID string // authenticated native identity, emitted before live chat data
 	Provider  string
@@ -88,6 +95,7 @@ type Event struct {
 	Reactions []ReactionUpdate
 	Read      *OutgoingRead
 	Typing    *Typing
+	Mute      *MuteUpdate
 	Status    *Status
 	EditOnly  bool // Apply a native edit only if the original is already cached.
 	History   bool // backfilled messages do not increase the local unread count
@@ -102,10 +110,23 @@ type Provider interface {
 	TypingProvider
 	ReadProvider
 	ReactionProvider
+	MuteProvider
 	Run(ctx context.Context, emit func(Event)) error
 	Send(ctx context.Context, chatID, text string, replyTo *Message) (Message, error)
 	Edit(ctx context.Context, original Message, text string) error
 	Auth(ctx context.Context, value string) error
+}
+
+// MuteProvider synchronizes chat notification settings with the service.
+// Return nil only after the service accepts the setting.
+type MuteProvider interface {
+	SetMute(ctx context.Context, chatID string, until int64) error
+}
+
+// CachedChatReceiver supplies the provider's cached chat IDs before Run.
+// The provider can reconcile them after emitting the authenticated AccountID.
+type CachedChatReceiver interface {
+	SetCachedChats(chatIDs []string)
 }
 
 // Reaction is the public, account-relative rollup of one emoji on a message.
@@ -168,6 +189,8 @@ type ChatRow struct {
 	Preview         string   `json:"preview"`
 	Time            int64    `json:"time"`
 	Unread          int      `json:"unread"`
+	MutedUntil      int64    `json:"mutedUntil,omitempty"`
+	Pinned          bool     `json:"pinned,omitempty"`
 	Typing          []string `json:"typing,omitempty"`
 	MessageRevision int64    `json:"messageRevision"`
 	NeedsReadSync   bool     `json:"needsReadSync,omitempty"`

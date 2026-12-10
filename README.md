@@ -75,13 +75,15 @@ Per inviare uno sticker usa la graffetta o trascina il file `.tgs` nella chat Te
 
 ## Notifiche e conferme di lettura
 
-Al primo avvio live di Chapp.app, consenti le notifiche di macOS. Puoi modificare la scelta e la visibilità delle anteprime in **Impostazioni di Sistema → Notifiche → Chapp**. Chapp silenzia banner e suono per i messaggi della conversazione aperta quando la finestra è visibile e attiva. Le altre conversazioni continuano a generare avvisi. In secondo piano, con la finestra ridotta a icona o dopo **⌘W**, gli avvisi arrivano anche per la conversazione selezionata. Fai clic sull’avviso per riaprire la conversazione. Cronologia importata, modifiche, duplicati e messaggi propri restano silenziosi. La demo verifica gli eventi locali senza chiedere il permesso o mostrare banner.
+Al primo avvio live di Chapp.app, consenti le notifiche di macOS. Puoi modificare la scelta e la visibilità delle anteprime in **Impostazioni di Sistema → Notifiche → Chapp**. Quando la finestra è visibile e attiva, Chapp silenzia banner e suono della conversazione aperta. In secondo piano, con la finestra ridotta a icona o dopo **⌘W**, anche la conversazione selezionata può generare avvisi se le sue notifiche sono attive. Fai clic sull’avviso per riaprire la conversazione. Cronologia importata, modifiche, duplicati e messaggi propri restano silenziosi. La demo verifica gli eventi locali senza chiedere il permesso o mostrare banner.
 
-Il badge sul Dock mostra la somma dei messaggi da leggere di WhatsApp e Telegram, indipendentemente dai filtri della barra laterale. Si aggiorna anche a finestra chiusa e scompare quando il totale torna a zero.
+Fai clic destro su una chat WhatsApp o Telegram. Nel sottomenu **Silenzia** scegli **1 ora**, **8 ore**, **1 settimana** o **Sempre**. La campanella barrata accanto al titolo indica che la chat è silenziata. Scegli **Riattiva notifiche** dal menu della chat per ripristinare banner e suono. Chapp sincronizza il silenziamento con il servizio. Il badge sul Dock include tutti i messaggi da leggere di WhatsApp e Telegram, comprese le chat silenziate. Si aggiorna anche a finestra chiusa e scompare quando il totale torna a zero.
 
 **Inviato** compare sotto l’ultimo messaggio accettato dal servizio. Nelle chat private WhatsApp e Telegram, **Letto alle HH:mm** compare sotto l’ultimo messaggio con lettura confermata dal destinatario. Se è anche l’ultimo invio, compare soltanto la conferma di lettura. Se il servizio conferma la lettura ma l’ora è sconosciuta, compare **Letto**. Chapp usa l’ora locale del Mac. Le letture parziali nei gruppi sono escluse.
 
 ## Conversazioni e foto profilo
+
+Fai clic destro su una chat e scegli **Fissa in alto** o **Rimuovi dalle fissate**. Chapp conserva le chat fissate nel profilo locale e le mostra in cima alla barra laterale anche con i filtri **Tutte**, **Da leggere** o di un singolo servizio.
 
 Selezionando una conversazione, il cursore passa al campo del messaggio. WhatsApp e Telegram mostrano chi scrive sia nell’elenco sia sopra il campo di scrittura. Il badge **Demo** compare solo nel profilo di prova. La UI segnala l’attività mentre modifichi una bozza e la interrompe all’invio, al cambio di chat, alla perdita del focus o dopo quattro secondi di pausa. Il contenuto della bozza resta nella UI. L’engine fa scadere gli indicatori ricevuti dopo sette secondi senza aggiornamenti. WhatsApp richiede la presenza online per recapitare gli eventi di digitazione. Chapp la attiva mentre l’app è in primo piano.
 
@@ -113,7 +115,7 @@ Il processo residente mantiene le connessioni anche a finestra chiusa. I cambiam
 
 ### Contratto dei connettori
 
-Ogni servizio registrato nell’engine deve implementare [`core.Provider`](engine/core/types.go). Il compilatore controlla i sette metodi anche per la demo.
+Ogni servizio registrato nell’engine deve implementare [`core.Provider`](engine/core/types.go). Il compilatore controlla il contratto anche per la demo.
 
 | Metodo | Comportamento richiesto |
 | --- | --- |
@@ -124,8 +126,11 @@ Ogni servizio registrato nell’engine deve implementare [`core.Provider`](engin
 | `SetReaction` | Imposta la reazione dell’account al messaggio originale o la rimuove con una stringa vuota. Attende la conferma del servizio e restituisce l’eventuale aggiornamento nativo. |
 | `SetTyping` | Comunica inizio, rinnovo e fine della digitazione. Gli eventi offline scadono senza essere riprodotti alla riconnessione. |
 | `MarkRead` | Sincronizza le letture ricevute nella stessa chat. Restituisce successo dopo la conferma del servizio. Deve tollerare la ripetizione dello stesso gruppo di letture. |
+| `SetMute` | Implementa `MuteProvider`. Aggiorna il silenziamento della chat e restituisce successo dopo la conferma del servizio. |
 
 Un connettore che riceve conferme per i messaggi in uscita pubblica `Event.Read` con la chat, gli ID dei messaggi letti e `ReadAt` in secondi Unix. Il valore `-1` indica una lettura confermata senza data. Il core conserva la prima ora di lettura nota e aggiorna la revisione della chat senza alterare il numero di messaggi da leggere.
+
+I connettori pubblicano `Event.Mute` con l’ID della chat e `Until` durante la sincronizzazione e quando il servizio segnala nuovi valori. Il valore `0` riattiva le notifiche, `-1` indica un silenziamento senza scadenza e un valore positivo indica la scadenza in secondi Unix.
 
 Il core gestisce scadenza della digitazione, coda persistente e nuovi tentativi delle letture. La demo conferma le richieste in locale. Le foto profilo (`AvatarProvider`) e la presenza globale (`AvailabilityProvider`) rimangono estensioni facoltative.
 
@@ -145,11 +150,13 @@ Una variazione effettiva incrementa la revisione della conversazione. Ordine, an
 
 ### Contratto IPC
 
-`chapp ipc` avvia il demone del profilo su richiesta. Ogni riga è un oggetto JSON UTF-8. Le risposte riportano l’ID della richiesta. Un evento spontaneo `{"event":"changed"}` richiede di rileggere i dati e può essere accorpato ad altri eventi. L’evento separato `incoming` contiene `provider`, `chatID`, `messageID`, `title`, `sender` e `text`. Il motore lo emette una volta per ciascun nuovo messaggio ricevuto dopo il salvataggio locale, solo ai client connessi.
+`chapp ipc` avvia il demone del profilo su richiesta. Ogni riga è un oggetto JSON UTF-8. Le risposte riportano l’ID della richiesta. Un evento spontaneo `{"event":"changed"}` richiede di rileggere i dati e può essere accorpato ad altri eventi. L’evento `incoming` contiene `provider`, `chatID`, `messageID`, `title`, `sender` e `text`. Il motore lo emette ai client connessi dopo il salvataggio di ogni nuovo messaggio ricevuto in una chat con notifiche attive.
 
 | Metodo | Input aggiuntivi | Risultato |
 | --- | --- | --- |
-| `snapshot` | — | Modalità, stati degli account e conversazioni ordinate per attività. |
+| `snapshot` | — | Modalità, stati degli account e conversazioni ordinate per attività. Ogni chat può includere `pinned: true` e `mutedUntil` per un silenziamento attivo. |
+| `setPinned` | `provider`, `chatID`, `active` | Fissa la chat nel profilo locale con `true` o la rimuove dalle fissate con `false`. |
+| `setMute` | `provider`, `chatID`, `mutedUntil` | Aggiorna le notifiche sul servizio. Usa `0` per riattivarle, `-1` per silenziare senza scadenza o una data futura in secondi Unix. |
 | `messages` | `provider`, `chatID`, `messageID` facoltativo | Ultimi 200 messaggi locali oppure il messaggio indicato e fino a 100 messaggi per lato, in ordine cronologico. Include `avatarID`, `edited`, `replyTo`, `reactions` quando presenti e gli indicatori `lastSent` e `lastReadAt` calcolati sull’intera chat. |
 | `avatar` | `provider`, `chatID` della chat o del mittente | Miniatura in `image` codificata in Base64 oppure `{}` se assente. La risposta è asincrona e usa l’ID della richiesta. |
 | `send` | `provider`, `chatID`, `text`, `replyToID` facoltativo | Conferma dopo l’invio al provider e il salvataggio locale. |
