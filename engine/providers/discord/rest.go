@@ -11,6 +11,7 @@ import (
 )
 
 var (
+	errUploadSize   = errors.New("Il file supera il limite di caricamento consentito da Discord per questo account.")
 	errUnauthorized = errors.New("Sessione Discord scaduta. Collega di nuovo l’account.")
 	errRestricted   = errors.New("Accesso rifiutato. Verifica l’account nell’app Discord.")
 	errSlowDown     = errors.New("Troppe richieste a Discord. Attendi prima di riprovare.")
@@ -29,21 +30,28 @@ func newAPI() apiClient {
 
 func (a apiClient) request(ctx context.Context, token, method, path string, body, out any) error {
 	var reader io.Reader
+	var size int64
 	if body != nil {
 		data, err := json.Marshal(body)
 		if err != nil {
 			return errUnavailable
 		}
 		reader = bytes.NewReader(data)
+		size = int64(len(data))
 	}
+	return a.requestBody(ctx, token, method, path, "application/json", reader, size, out)
+}
+
+func (a apiClient) requestBody(ctx context.Context, token, method, path, contentType string, reader io.Reader, size int64, out any) error {
 	req, err := http.NewRequestWithContext(ctx, method, "https://discord.com/api/v10"+path, reader)
 	if err != nil {
 		return errUnavailable
 	}
 	req.Header.Set("Authorization", token)
 	req.Header.Set("User-Agent", "Chapp/1.0 (macOS)")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+	if reader != nil {
+		req.ContentLength = size
+		req.Header.Set("Content-Type", contentType)
 	}
 	res, err := a.http.Do(req)
 	if err != nil {
@@ -54,6 +62,14 @@ func (a apiClient) request(ctx context.Context, token, method, path string, body
 	}
 	defer res.Body.Close()
 	switch res.StatusCode {
+	case 413:
+		return errUploadSize
+	case 400:
+		var detail struct{ Code int }
+		if json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&detail) == nil && detail.Code == 40005 {
+			return errUploadSize
+		}
+		return errUnavailable
 	case 401:
 		return errUnauthorized
 	case 403:

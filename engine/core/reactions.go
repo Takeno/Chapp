@@ -12,6 +12,10 @@ import (
 
 type reactionKey struct{ provider, chat, id string }
 
+// CanonicalReaction returns the fully qualified spelling of a single Unicode emoji.
+// It returns an empty string for invalid input.
+func CanonicalReaction(value string) string { return emoji.Canonical(value) }
+
 // Serialize concurrent clients on the same target, without holding the
 // engine mutex across a network call or blocking unrelated conversations.
 func (e *Engine) beginReaction(ctx context.Context, key reactionKey) (func(), error) {
@@ -46,6 +50,10 @@ func (e *Engine) react(ctx context.Context, p Provider, req Request) error {
 	if value == "" && *req.Emoji != "" {
 		return errors.New("Scegli una sola emoji per la reazione")
 	}
+	toggle := req.RemoveReaction != nil
+	if toggle && value == "" {
+		return errors.New("Indica l’emoji della reazione")
+	}
 	finish, err := e.beginReaction(ctx, reactionKey{req.Provider, req.ChatID, req.MessageID})
 	if err != nil {
 		return err
@@ -58,19 +66,31 @@ func (e *Engine) react(ctx context.Context, p Provider, req Request) error {
 	if err != nil {
 		return err
 	}
-	var mine []string
-	for _, r := range original.Reactions {
-		if r.Mine {
-			mine = append(mine, r.Emoji)
-		}
-	}
-	if len(mine) == 1 && mine[0] == value {
-		return nil
-	}
 	started := time.Now()
-	ack, err := p.SetReaction(ctx, original, value)
+	var ack *ReactionUpdate
+	if toggle {
+		p, ok := p.(ReactionToggleProvider)
+		if !ok {
+			return errors.New("Questo servizio non supporta la modifica di una singola reazione")
+		}
+		ack, err = p.ToggleReaction(ctx, original, value, *req.RemoveReaction)
+	} else {
+		var mine []string
+		for _, r := range original.Reactions {
+			if r.Mine {
+				mine = append(mine, r.Emoji)
+			}
+		}
+		if len(mine) == 1 && mine[0] == value {
+			return nil
+		}
+		ack, err = p.SetReaction(ctx, original, value)
+	}
 	if err != nil {
 		return err
+	}
+	if toggle && (ack == nil || ack.Summary == nil || ack.KeepMine) {
+		return errors.New("Conferma della reazione non valida")
 	}
 	u := ReactionUpdate{ChatID: original.ChatID, MessageID: original.ID, Mine: true, Emoji: value}
 	if ack != nil {

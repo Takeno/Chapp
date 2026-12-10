@@ -35,9 +35,15 @@ func (e *Engine) edit(ctx context.Context, p Provider, req Request) (any, error)
 	return struct{}{}, nil
 }
 
+// StickerSender can resend a native sticker already present in the same chat.
+// The IPC caller supplies a message ID only, never a native sticker reference.
+type StickerSender interface {
+	SendSticker(context.Context, Message) (Message, error)
+}
+
 func (e *Engine) send(ctx context.Context, p Provider, req Request) (any, error) {
 	var replyTo *Message
-	if req.ReplyToID != "" {
+	if req.ReplyToID != "" && req.Method != "sendSticker" {
 		target, err := e.store.message(req.Provider, req.ChatID, req.ReplyToID)
 		if err != nil {
 			return nil, err
@@ -48,7 +54,24 @@ func (e *Engine) send(ctx context.Context, p Provider, req Request) (any, error)
 	var msg Message
 	var err error
 	var data []byte
-	if req.Method == "sendMedia" {
+	switch req.Method {
+	case "sendSticker":
+		sender, ok := p.(StickerSender)
+		if !ok || req.MessageID == "" || req.Text != "" || req.ReplyToID != "" || req.UploadID != "" {
+			return nil, errors.New("Invio dello sticker non disponibile")
+		}
+		if !e.ready(req.Provider) {
+			return nil, errors.New("L’account deve essere collegato prima di inviare")
+		}
+		original, errLookup := e.store.message(req.Provider, req.ChatID, req.MessageID)
+		if errLookup != nil {
+			return nil, errLookup
+		}
+		if original.Media == nil || original.Media.Kind != "sticker" {
+			return nil, errors.New("Il messaggio non contiene uno sticker")
+		}
+		msg, err = sender.SendSticker(ctx, original)
+	case "sendMedia":
 		data, err = e.store.takeUpload(req.UploadID)
 		if err != nil {
 			return nil, err
@@ -64,7 +87,7 @@ func (e *Engine) send(ctx context.Context, p Provider, req Request) (any, error)
 		if msg.Media == nil {
 			msg.Media = &media
 		}
-	} else {
+	default:
 		msg, err = p.Send(ctx, req.ChatID, req.Text, replyTo)
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {

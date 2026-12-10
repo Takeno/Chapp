@@ -138,7 +138,7 @@ func serveClient(parent context.Context, stop context.CancelFunc, conn net.Conn,
 		}
 		// Slow requests must not block activity and other conversations.
 		// Core serializes mute writes to the same conversation.
-		if req.Method == "avatar" || req.Method == "media" || req.Method == "sendMedia" || req.Method == "refreshReactions" || req.Method == "recoverSticker" || req.Method == "setMute" {
+		if req.Method == "avatar" || req.Method == "media" || req.Method == "sendMedia" || req.Method == "sendSticker" || req.Method == "refreshReactions" || req.Method == "recoverSticker" || req.Method == "setMute" {
 			select {
 			case slots <- struct{}{}:
 				requests.Go(func() {

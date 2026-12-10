@@ -29,14 +29,15 @@ type Provider struct {
 }
 
 type session struct {
-	ctx        context.Context
-	token      string
-	dir        *directory
-	emit       func(core.Event)
-	history    sync.WaitGroup
-	requests   chan string
-	scheduled  map[string]bool
-	invalidate context.CancelCauseFunc
+	reactionRefresh reactionRefreshQueue
+	ctx             context.Context
+	token           string
+	dir             *directory
+	emit            func(core.Event)
+	history         sync.WaitGroup
+	requests        chan string
+	scheduled       map[string]bool
+	invalidate      context.CancelCauseFunc
 }
 
 var _ core.Provider = (*Provider)(nil)

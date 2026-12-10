@@ -158,6 +158,7 @@ type ReactionUpdate struct {
 	Summary           []Reaction
 	KeepMine          bool
 	AsOf              time.Time // Start of a snapshot request. Never roll back a concurrent live update.
+	StageEarly        bool      // Retain a live snapshot until the corresponding message is available.
 	ActorID, Emoji    string
 	ActorAlias        string // Optional prior identifier for the same participant.
 	Mine              bool
@@ -169,6 +170,12 @@ type ReactionProvider interface {
 	// Return a native update when available. A nil update on success confirms
 	// the requested selection without a new server-side summary.
 	SetReaction(ctx context.Context, original Message, emoji string) (*ReactionUpdate, error)
+}
+
+// ReactionToggleProvider adds or removes a single emoji without altering the
+// current account's other selections. Success includes a complete native summary.
+type ReactionToggleProvider interface {
+	ToggleReaction(ctx context.Context, original Message, emoji string, remove bool) (*ReactionUpdate, error)
 }
 
 // ReactionRefresher is implemented by services whose push notifications only

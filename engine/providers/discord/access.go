@@ -13,10 +13,12 @@ import (
 // Decode only the fields needed to authorize and display a DM. A personal
 // Gateway session also receives unrelated events, which must never reach SQLite.
 type user struct {
-	ID         string
-	Username   string
-	GlobalName string `json:"global_name"`
-	Bot        bool
+	Avatar        string
+	Discriminator string
+	ID            string
+	Username      string
+	GlobalName    string `json:"global_name"`
+	Bot           bool
 }
 
 type relation struct {
@@ -54,6 +56,7 @@ type directory struct {
 	self     string
 	friends  map[string]string
 	channels map[string]direct
+	avatars  map[string]string
 }
 
 func validID(s string) bool {
@@ -62,11 +65,12 @@ func validID(s string) bool {
 }
 
 func (r roster) directory() *directory {
-	d := &directory{r.User.ID, make(map[string]string), make(map[string]direct)}
+	d := &directory{self: r.User.ID, friends: make(map[string]string), channels: make(map[string]direct), avatars: make(map[string]string)}
 	for _, rel := range r.Relationships {
 		d.relationship(rel)
 	}
 	for _, u := range r.Users {
+		d.rememberAvatar(u)
 		if name, friend := d.friends[u.ID]; friend && name == "" {
 			d.friends[u.ID] = cmp.Or(u.GlobalName, u.Username)
 		}
@@ -88,9 +92,12 @@ func (d *directory) relationship(r relation) {
 	id := r.id()
 	if id == d.self || !r.confirmed() {
 		delete(d.friends, id)
+		delete(d.avatars, id)
 		return
 	}
 	d.friends[id] = cmp.Or(r.Nickname, r.User.GlobalName, r.User.Username, d.friends[id])
+	r.User.ID = id
+	d.rememberAvatar(r.User)
 }
 
 func (d *directory) channel(c channel) {
@@ -114,6 +121,7 @@ func (d *directory) channel(c channel) {
 	if !validID(u.ID) || u.ID == d.self {
 		return
 	}
+	d.rememberAvatar(u)
 	last, _ := strconv.ParseUint(c.Last, 10, 64)
 	d.channels[c.ID] = direct{u.ID, cmp.Or(u.GlobalName, u.Username), last}
 }
@@ -143,15 +151,19 @@ func (d *directory) chats() []core.Chat {
 }
 
 type message struct {
-	ID        string
-	ChannelID string `json:"channel_id"`
-	GuildID   string `json:"guild_id"`
-	Author    user
-	Content   string
-	Timestamp time.Time
-	Edited    *time.Time `json:"edited_timestamp"`
-	Reference *message   `json:"referenced_message"`
-	Type      int
+	Attachments []attachment
+	Stickers    []sticker `json:"sticker_items"`
+	Embeds      []embed
+	Reactions   []reaction
+	ID          string
+	ChannelID   string `json:"channel_id"`
+	GuildID     string `json:"guild_id"`
+	Author      user
+	Content     string
+	Timestamp   time.Time
+	Edited      *time.Time `json:"edited_timestamp"`
+	Reference   *message   `json:"referenced_message"`
+	Type        int
 }
 
 func (d *directory) accepts(m message) bool {
@@ -174,7 +186,8 @@ func (d *directory) convert(m message) (core.Message, bool) {
 	} else {
 		msg.Sender = d.chat(m.ChannelID).Title
 	}
-	if msg.Text == "" {
+	msg.Media = m.media()
+	if msg.Text == "" && msg.Media == nil {
 		msg.Unsupported = &core.UnsupportedMessage{Kind: "discord:non-text"}
 	}
 	if q := m.Reference; q != nil && q.ChannelID == m.ChannelID && d.accepts(*q) {

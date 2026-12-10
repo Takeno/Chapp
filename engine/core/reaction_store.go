@@ -169,7 +169,7 @@ func applyReaction(tx *sql.Tx, provider string, u ReactionUpdate, history bool) 
 	    FROM messages m LEFT JOIN reaction_state r ON r.provider=m.provider AND r.chat=m.chat AND r.id=m.id
 	    WHERE m.provider=? AND m.chat=? AND m.id=?`, provider, u.ChatID, u.MessageID).Scan(&raw, &observed)
 	if errors.Is(err, sql.ErrNoRows) {
-		if history || !u.AsOf.IsZero() {
+		if history || (!u.AsOf.IsZero() && !u.StageEarly) {
 			return false, nil
 		}
 		return false, stageEarlyReaction(tx, provider, u)
@@ -198,7 +198,7 @@ func applyReaction(tx *sql.Tx, provider string, u ReactionUpdate, history bool) 
 		return false, err
 	}
 	changed := string(data) != raw
-	if !changed && history {
+	if !changed && history && u.AsOf.IsZero() {
 		return false, nil
 	}
 	at := time.Now()
@@ -219,7 +219,9 @@ func applyReaction(tx *sql.Tx, provider string, u ReactionUpdate, history bool) 
 // A live update can beat an outgoing send confirmation or an initial history
 // page. Retain at most 512 updates for a day, without creating placeholder chats.
 func stageEarlyReaction(tx *sql.Tx, provider string, u ReactionUpdate) error {
-	u.AsOf = time.Now()
+	if u.AsOf.IsZero() {
+		u.AsOf = time.Now()
+	}
 	payload, err := json.Marshal(u)
 	if err != nil {
 		return err

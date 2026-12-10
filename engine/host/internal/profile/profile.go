@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 )
 
-// Version 15 adds an opt-in Discord account to live snapshots.
-const ProtocolVersion = 15
+// Version 16 adds Discord reaction toggles and resending native stickers.
+const ProtocolVersion = 16
 
 // BuildConfig is the non-secret fingerprint shared by a matching client and daemon.
 var BuildConfig string

@@ -1,8 +1,10 @@
 package discord
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"chapp/core"
@@ -65,11 +67,25 @@ func (p *Provider) dispatch(s *session, name string, data json.RawMessage) error
 			return nil
 		}
 		edit := name == "MESSAGE_UPDATE"
+		if edit && m.GuildID == "" && validID(m.ID) && d.peer(m.ChannelID) != "" &&
+			slices.ContainsFunc(m.Embeds, func(e embed) bool { return e.Type == "gifv" || (e.Type == "image" && e.source(m) != nil) }) {
+			if !s.reactionRefresh.enqueue(messageTarget{chat: m.ChannelID, id: m.ID}, true) {
+				return errors.New("Discord message refresh queue full")
+			}
+		}
 		if edit && (m.Edited == nil || m.Content == "") {
 			return nil
 		}
 		if msg, ok := d.convert(m); ok {
-			s.emit(core.Event{Message: &msg, EditOnly: edit})
+			event := core.Event{Message: &msg, EditOnly: edit}
+			if !edit && len(m.Reactions) != 0 {
+				event.Reactions = []core.ReactionUpdate{m.reactionSnapshot(time.Unix(msg.Time, 0))}
+			}
+			s.emit(event)
+		}
+	case "MESSAGE_REACTION_ADD", "MESSAGE_REACTION_REMOVE", "MESSAGE_REACTION_REMOVE_ALL", "MESSAGE_REACTION_REMOVE_EMOJI":
+		if target, ok := d.reactionTarget(name, data); ok && !s.reactionRefresh.enqueue(target, false) {
+			return errors.New("Discord message refresh queue full")
 		}
 	case "TYPING_START":
 		var v struct {
@@ -87,6 +103,7 @@ func (p *Provider) dispatch(s *session, name string, data json.RawMessage) error
 // Import only the most recent DMs at startup. Opening any other existing DM
 // queues the same bounded fetch, once per connection, outside the IPC reader.
 func (p *Provider) startHistory(s *session, chats []core.Chat) {
+	p.startMessageRefresh(s)
 	p.mu.Lock()
 	s.requests = make(chan string, 32)
 	s.scheduled = make(map[string]bool)
@@ -137,22 +154,28 @@ func (p *Provider) RequestHistory(id string) {
 }
 
 func (p *Provider) loadHistory(s *session, id string) error {
-	var page []message
-	if err := p.api.request(s.ctx, s.token, "GET", "/channels/"+id+"/messages?limit=30", nil, &page); err != nil {
-		return err
-	}
-	for j := len(page) - 1; j >= 0; j-- {
-		m := page[j]
-		if m.ChannelID != id {
-			continue
+	return p.withFriendRead(s.ctx, id, func(ctx context.Context, current *session) error {
+		if current != s {
+			return errNoFriend
 		}
-		p.mu.RLock()
-		if p.live == s && s.ctx.Err() == nil {
-			if msg, ok := s.dir.convert(m); ok {
-				s.emit(core.Event{Message: &msg, History: true})
+		asOf := time.Now()
+		var page []message
+		if err := p.api.request(ctx, s.token, "GET", "/channels/"+id+"/messages?limit=30", nil, &page); err != nil {
+			return err
+		}
+		for j := len(page) - 1; j >= 0; j-- {
+			m := page[j]
+			if m.ChannelID != id {
+				continue
 			}
+			p.mu.RLock()
+			if p.live == s && s.ctx.Err() == nil {
+				if msg, ok := s.dir.convert(m); ok {
+					s.emit(core.Event{Message: &msg, History: true, Reactions: []core.ReactionUpdate{m.reactionSnapshot(asOf)}})
+				}
+			}
+			p.mu.RUnlock()
 		}
-		p.mu.RUnlock()
-	}
-	return nil
+		return nil
+	})
 }

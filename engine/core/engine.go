@@ -194,20 +194,21 @@ func (e *Engine) Subscribe() (<-chan struct{}, func()) {
 }
 
 type Request struct {
-	ID         string   `json:"id"`
-	Method     string   `json:"method"`
-	Provider   string   `json:"provider"`
-	ChatID     string   `json:"chatID"`
-	Text       string   `json:"text"`
-	ReplyToID  string   `json:"replyToID,omitempty"`
-	MessageID  string   `json:"messageID,omitempty"`
-	MessageIDs []string `json:"messageIDs,omitempty"`
-	Emoji      *string  `json:"emoji,omitempty"`
-	ThroughID  string   `json:"throughID,omitempty"`
-	Active     *bool    `json:"active,omitempty"`
-	MutedUntil *int64   `json:"mutedUntil,omitempty"`
-	UploadID   string   `json:"uploadID,omitempty"`
-	FileName   string   `json:"fileName,omitempty"`
+	RemoveReaction *bool    `json:"removeReaction,omitempty"`
+	ID             string   `json:"id"`
+	Method         string   `json:"method"`
+	Provider       string   `json:"provider"`
+	ChatID         string   `json:"chatID"`
+	Text           string   `json:"text"`
+	ReplyToID      string   `json:"replyToID,omitempty"`
+	MessageID      string   `json:"messageID,omitempty"`
+	MessageIDs     []string `json:"messageIDs,omitempty"`
+	Emoji          *string  `json:"emoji,omitempty"`
+	ThroughID      string   `json:"throughID,omitempty"`
+	Active         *bool    `json:"active,omitempty"`
+	MutedUntil     *int64   `json:"mutedUntil,omitempty"`
+	UploadID       string   `json:"uploadID,omitempty"`
+	FileName       string   `json:"fileName,omitempty"`
 }
 
 // ChatAccess lets a provider withdraw access to cached conversations when its
@@ -253,7 +254,7 @@ func (e *Engine) Handle(ctx context.Context, req Request) (any, error) {
 			return nil, errors.New("Inserisci il valore richiesto")
 		}
 		return struct{}{}, p.Auth(ctx, req.Text)
-	case "messages", "recoverSticker", "media", "prepareMedia", "sendMedia", "send", "edit", "read", "typing", "react", "refreshReactions", "setMute", "setPinned":
+	case "messages", "recoverSticker", "media", "prepareMedia", "sendMedia", "sendSticker", "send", "edit", "read", "typing", "react", "refreshReactions", "setMute", "setPinned":
 		known, err := e.store.HasChat(req.Provider, req.ChatID)
 		if err != nil {
 			return nil, err
@@ -275,6 +276,8 @@ func (e *Engine) Handle(ctx context.Context, req Request) (any, error) {
 		return struct{}{}, e.react(ctx, p, req)
 	case "refreshReactions":
 		return struct{}{}, e.refreshReactions(ctx, p, req)
+	case "sendSticker":
+		return e.send(ctx, p, req)
 	case "media", "prepareMedia", "sendMedia":
 		return e.mediaRequest(ctx, p, req)
 	case "messages":
