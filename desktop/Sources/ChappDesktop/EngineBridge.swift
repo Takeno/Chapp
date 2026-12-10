@@ -30,6 +30,7 @@ final class EngineBridge {
         let replyToID: String?
         let active: Bool?
         var emoji: String?
+        var removeReaction: Bool?
         var mutedUntil: Int64?
         var uploadID: String?
         var fileName: String?
@@ -83,6 +84,7 @@ final class EngineBridge {
         messageID: String? = nil,
         replyToID: String? = nil,
         emoji: String? = nil,
+        removeReaction: Bool? = nil,
         uploadID: String? = nil,
         fileName: String? = nil,
         active: Bool? = nil,
@@ -93,7 +95,8 @@ final class EngineBridge {
         guard let session else { throw Failure.stopped }
         let request = Request(id: UUID().uuidString, method: method, provider: chat?.provider ?? provider,
                               chatID: chat?.rawID, text: text, throughID: throughID, messageID: messageID,
-                              replyToID: replyToID, active: active, emoji: emoji, mutedUntil: mutedUntil,
+                              replyToID: replyToID, active: active, emoji: emoji, removeReaction: removeReaction,
+                              mutedUntil: mutedUntil,
                               uploadID: uploadID, fileName: fileName)
         let data = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
             let timeout = Task { [weak self] in

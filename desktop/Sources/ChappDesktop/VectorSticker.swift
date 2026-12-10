@@ -9,11 +9,25 @@ extension MessageMedia {
     }
 
     func canDisplaySticker(on provider: Provider) -> Bool {
-        switch provider {
+        if let format = rasterStickerFormat(on: provider) {
+            return size >= 0 && size <= format.byteLimit
+        }
+        return switch provider {
         case .telegram: isTGS && size > 0 && size <= StickerDecoder.maxCompressedBytes
-        case .whatsapp: kind == .sticker && (mime == "image/webp" || mime == "application/was")
-            && size >= 0 && size <= WebPSticker.byteLimit
-        case .discord: false
+        case .whatsapp: kind == .sticker && mime == "application/was"
+            && size >= 0 && size <= RasterAnimation.Format.webP.byteLimit
+        case .discord: kind == .sticker && mime == "application/json"
+            && size >= 0 && size <= StickerDecoder.maxJSONBytes
+        }
+    }
+
+    func rasterStickerFormat(on provider: Provider) -> RasterAnimation.Format? {
+        guard kind == .sticker else { return nil }
+        switch (provider, mime) {
+        case (.whatsapp, "image/webp"): return .webP
+        case (.discord, "image/png"), (.discord, "image/apng"): return .png
+        case (.discord, "image/gif"): return .gif
+        default: return nil
         }
     }
 }
@@ -23,12 +37,13 @@ extension MessageMedia {
 actor StickerDecoder {
     static let shared = StickerDecoder()
     static let maxCompressedBytes = 64 * 1024
-    private static let maxJSONBytes = 4 * 1024 * 1024
+    static let maxJSONBytes = 4 * 1024 * 1024
 
     enum Invalid: Error { case archive, animation }
 
     func read(_ url: URL, provider: Provider = .telegram) throws -> LottieAnimation {
         try Task.checkCancellation()
+        guard url.isFileURL else { throw Invalid.archive }
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
         let limit = provider == .telegram ? Self.maxCompressedBytes : Self.maxJSONBytes
@@ -123,6 +138,7 @@ struct StickerArtwork: View {
 
     var body: some View {
         LottieView(animation: animation)
+            .imageProvider(StickerImageProvider())
             .resizable()
             .playbackMode(reduceMotion ? .paused(at: .progress(0.5)) :
                 windowState == .inactive ? .paused(at: .currentFrame) :
@@ -132,4 +148,8 @@ struct StickerArtwork: View {
             .allowsHitTesting(false)
             .accessibilityLabel("Sticker animato")
     }
+}
+
+private struct StickerImageProvider: AnimationImageProvider, Equatable {
+    func imageForAsset(asset: ImageAsset) -> CGImage? { nil }
 }

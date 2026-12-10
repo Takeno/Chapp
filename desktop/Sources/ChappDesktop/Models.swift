@@ -15,8 +15,6 @@ enum Provider: String, CaseIterable, Codable, Hashable, Identifiable {
         }
     }
 
-    var supportsMedia: Bool { self != .discord }
-    var supportsReactions: Bool { self != .discord }
     var sendsTyping: Bool { self != .discord }
 }
 

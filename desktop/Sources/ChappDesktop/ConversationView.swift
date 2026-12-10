@@ -18,6 +18,7 @@ struct ConversationView: View {
     @State private var reactionPickerMessageID: String?
     @State private var previewURL: URL?
     @State private var draggingFile = false
+    @State private var stickerToResend: String?
 
     private var edit: InboxModel.MessageEdit? { model.edits[chat.id] }
     private var reply: InboxModel.MessageReply? { model.replies[chat.id] }
@@ -57,6 +58,15 @@ struct ConversationView: View {
         attachmentDropTarget
         .background(Theme.paper)
         .quickLookPreview($previewURL)
+        .alert("Inviare di nuovo lo sticker?", isPresented: Binding(
+            get: { stickerToResend != nil },
+            set: { if !$0 { stickerToResend = nil } }
+        ), presenting: stickerToResend) { messageID in
+            Button("Invia") { model.resendSticker(messageID, in: chat.id) }
+            Button("Annulla", role: .cancel) {}
+        } message: { _ in
+            Text("Lo sticker verrà inviato a \(chat.displayTitle).")
+        }
         .background {
             ConversationKeys(isFocused: composerFocused, emoji: composerEmoji, pasteImage: {
                 model.attachPastedImage(from: NSPasteboard.general.pasteboardItems, in: chat.id)
@@ -89,9 +99,8 @@ struct ConversationView: View {
         .onDisappear { model.stopTyping(for: chat.id) }
     }
 
-    @ViewBuilder
     private var attachmentDropTarget: some View {
-        let content = VStack(spacing: 0) {
+        VStack(spacing: 0) {
             header
             Rectangle().fill(Theme.frame).frame(height: 1)
             thread
@@ -99,22 +108,18 @@ struct ConversationView: View {
             reactionStatus
             composer
         }
-        if chat.provider.supportsMedia {
-            content.dropDestination(for: URL.self) { urls, _ in
-                guard edit == nil, !submitting, urls.count == 1, let url = urls.first, url.isFileURL else { return false }
-                attach(url)
-                return true
-            } isTargeted: { draggingFile = $0 }
-            .overlay {
-                if draggingFile && edit == nil && !submitting {
-                    RoundedRectangle(cornerRadius: 14)
-                        .strokeBorder(Theme.accent, style: StrokeStyle(lineWidth: 2, dash: [7]))
-                        .padding(7)
-                        .allowsHitTesting(false)
-                }
+        .dropDestination(for: URL.self) { urls, _ in
+            guard edit == nil, !submitting, urls.count == 1, let url = urls.first, url.isFileURL else { return false }
+            attach(url)
+            return true
+        } isTargeted: { draggingFile = $0 }
+        .overlay {
+            if draggingFile && edit == nil && !submitting {
+                RoundedRectangle(cornerRadius: 14)
+                    .strokeBorder(Theme.accent, style: StrokeStyle(lineWidth: 2, dash: [7]))
+                    .padding(7)
+                    .allowsHitTesting(false)
             }
-        } else {
-            content
         }
     }
 
@@ -230,6 +235,7 @@ struct ConversationView: View {
                                               reactionPickerPresented: reactionPicker(for: message.id),
                                               onEdit: { editMessage(message.id) },
                                               onReply: { replyToMessage(message.id) },
+                                              onResendSticker: { stickerToResend = message.id },
                                               onOpenQuote: openQuote, preview: { url in
                                                   if model.selection == chat.id { previewURL = url }
                                               })
@@ -331,7 +337,7 @@ struct ConversationView: View {
 
     @ViewBuilder
     private var reactionStatus: some View {
-        if chat.provider.supportsReactions, let error = model.reactionError {
+        if let error = model.reactionError {
             HStack(spacing: 8) {
                 Label(error, systemImage: "exclamationmark.circle")
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -417,7 +423,7 @@ struct ConversationView: View {
                     .padding(.leading, 7)
             }
             HStack(alignment: .bottom, spacing: 4) {
-                if chat.provider.supportsMedia && edit == nil {
+                if edit == nil {
                     AttachButton(onPick: attach).disabled(submitting)
                 }
                 EmojiPickerButton(emoji: composerEmoji) { composerFocused = true }
@@ -613,11 +619,18 @@ private struct MessageBubble: View {
     @Binding var reactionPickerPresented: Bool
     let onEdit: () -> Void
     let onReply: () -> Void
+    let onResendSticker: () -> Void
     let onOpenQuote: (String) -> Void
     let preview: (URL) -> Void
 
     private var reactEnabled: Bool {
-        chat.provider.supportsReactions && model.connectionError == nil && !model.isReacting(to: message.id, in: chat)
+        model.connectionError == nil && !model.isReacting(to: message.id, in: chat)
+    }
+
+    private var avatarPeer: ChatKey? {
+        if chat.provider == .discord { return chat }
+        guard let avatarID = message.avatarID, !avatarID.isEmpty else { return nil }
+        return ChatKey(provider: chat.provider, rawID: avatarID)
     }
 
     var body: some View {
@@ -626,8 +639,7 @@ private struct MessageBubble: View {
                 Spacer(minLength: 43)
             } else if grouped {
                 Color.clear.frame(width: 25, height: 1).accessibilityHidden(true)
-            } else if let avatarID = message.avatarID, !avatarID.isEmpty {
-                let peer = ChatKey(provider: chat.provider, rawID: avatarID)
+            } else if let peer = avatarPeer {
                 // Only ask the engine for photos next to visible bubbles.
                 ZStack {
                     if avatarIsVisible {
@@ -644,14 +656,14 @@ private struct MessageBubble: View {
             }
             VStack(alignment: message.outgoing ? .trailing : .leading, spacing: 4) {
                 HStack(spacing: 4) {
-                    if chat.provider.supportsReactions && message.outgoing { reactionAction }
+                    if message.outgoing { reactionAction }
                     bubble
-                    if chat.provider.supportsReactions && !message.outgoing { reactionAction }
+                    if !message.outgoing { reactionAction }
                 }
                 .contentShape(Rectangle())
                 .onHover { reactionActionHovered = $0 }
                 .alignmentGuide(.messageBubbleBottom) { $0[.bottom] }
-                if chat.provider.supportsReactions && !message.reactions.isEmpty {
+                if !message.reactions.isEmpty {
                     MessageReactionChips(reactions: message.reactions, outgoing: message.outgoing,
                                          maxWidth: BubbleWidth.limit, action: react)
                         .disabled(!reactEnabled)
@@ -721,7 +733,7 @@ private struct MessageBubble: View {
                             ? "Vai al messaggio originale" : "Vai al messaggio originale di \(quote.sender)")
                         .accessibilityValue(quote.preview)
                 }
-                if chat.provider.supportsMedia, let media = message.media {
+                if let media = message.media {
                     MediaBubble(chat: chat, messageID: message.id, media: media, transfer: model.mediaTransfer,
                                 viewportHeight: viewportHeight, preview: preview)
                         .id(media)
@@ -769,21 +781,25 @@ private struct MessageBubble: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityActions {
-            if chat.provider.supportsReactions {
-                Button("Aggiungi reazione") { reactionPickerPresented = true }
-                    .disabled(!reactEnabled)
+            Button("Aggiungi reazione") { reactionPickerPresented = true }
+                .disabled(!reactEnabled)
+            if chat.provider == .discord, message.media?.kind == .sticker {
+                Button("Invia di nuovo lo sticker", action: onResendSticker)
+                    .disabled(!model.canResendSticker(message.id, in: chat))
             }
         }
     }
 
     private var messageActions: [MessageAction] {
-        var actions: [MessageAction] = []
-        if chat.provider.supportsReactions {
-            actions.append(MessageAction("Aggiungi reazione", "face.smiling", enabled: reactEnabled) {
-                reactionPickerPresented = true
-            })
-        }
+        var actions = [MessageAction("Aggiungi reazione", "face.smiling", enabled: reactEnabled) {
+            reactionPickerPresented = true
+        }]
         actions.append(MessageAction("Rispondi", "arrowshape.turn.up.left", enabled: replyEnabled, perform: onReply))
+        if chat.provider == .discord, message.media?.kind == .sticker {
+            actions.append(MessageAction("Invia di nuovo lo sticker", "paperplane",
+                                         enabled: model.canResendSticker(message.id, in: chat),
+                                         perform: onResendSticker))
+        }
         if !message.text.isEmpty {
             actions.append(MessageAction("Copia", "doc.on.doc") { copy(message.text) })
         }

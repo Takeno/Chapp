@@ -43,6 +43,16 @@ struct StickerTests {
     }
 
     @Test
+    func decodesDiscordLottieButRefusesExternalAssets() throws {
+        let animation = try StickerDecoder.decode(Data(Self.fixture.utf8), provider: .discord)
+        #expect(animation.endFrame == 120)
+        let remote = Self.fixture.replacingOccurrences(
+            of: #""assets":[]"#, with: #""assets":[{"id":"a","u":"https://example.test/","p":"image.png"}]"#
+        )
+        #expect(throws: StickerDecoder.Invalid.self) { try StickerDecoder.decode(Data(remote.utf8), provider: .discord) }
+    }
+
+    @Test
     func refusesExternalAssetsAndRecursiveCompositions() throws {
         for replacement in [#"[{"id":"a","p":"file.png"}]"#, #"[{"id":"a","layers":[{"ty":0,"refId":"a"}]}]"#] {
             let doc = Self.fixture.replacingOccurrences(of: #""assets":[]"#, with: #""assets":"# + replacement)

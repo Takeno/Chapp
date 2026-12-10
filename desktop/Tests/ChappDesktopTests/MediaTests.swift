@@ -12,6 +12,9 @@ struct MediaTests {
         #expect(message.media?.canAutoPreview == true)
         let large = MessageMedia(kind: .image, name: "big.jpg", mime: "image/jpeg", size: 9 << 20)
         #expect(!large.canAutoPreview)
+        let gif = MessageMedia(kind: .image, name: "hello.gif", mime: "image/gif", size: 1024)
+        #expect(gif.label == "GIF")
+        #expect(gif.canAutoPreview)
         #expect(!MessageMedia(kind: .video, name: "video.mp4", mime: "video/mp4", size: 1024).canAutoPreview)
     }
 
@@ -37,21 +40,24 @@ struct MediaTests {
         #expect(throws: MediaError.self) { try MediaDraft(url: url) }
     }
 
-    @Test(arguments: [false, true]) @MainActor
-    func failedMediaSendKeepsDraftAndSuccessfulRetryConsumesIt(pastedImage: Bool) async throws {
+    @Test(.serialized, arguments: ["whatsapp", "discord"], [false, true]) @MainActor
+    func failedMediaSendKeepsDraftAndSuccessfulRetryConsumesIt(provider: String, pastedImage: Bool) async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: dir) }
         let helper = dir.appendingPathComponent("chapp")
-        try Self.fixture.write(to: helper, atomically: true, encoding: .utf8)
+        try Self.fixture.replacingOccurrences(of: "__provider__", with: provider)
+            .write(to: helper, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
         let file = dir.appendingPathComponent("test.txt")
         try Data("prova".utf8).write(to: file)
         let bridge = EngineBridge(helperOverride: helper)
         let model = InboxModel(bridge: bridge)
         model.start()
+        try await wait { model.chats.count == 2 }
+        let chat = try #require(model.chats.first)
+        model.select(chat)
         try await wait { model.messages.count == 1 }
-        let chat = try #require(model.selectedChat)
         let other = try #require(model.chats.last)
         #expect(!model.beginEdit("original", in: chat.id))
         #expect(model.beginReply("original", in: chat.id))
@@ -102,7 +108,7 @@ struct MediaTests {
       id=$(printf '%s\n' "$line" | sed -E 's/.*"id":"([^"]+)".*/\1/')
       case "$line" in
       *'"method":"snapshot"'*)
-        printf '{"id":"%s","result":{"mode":"demo","chats":[{"id":"a","provider":"whatsapp","title":"Ada","preview":"test.txt","time":1,"unread":0},{"id":"b","provider":"telegram","title":"B","preview":"","time":1,"unread":0}]}}\n' "$id" ;;
+        printf '{"id":"%s","result":{"mode":"live","chats":[{"id":"a","provider":"__provider__","title":"Ada","preview":"test.txt","time":1,"unread":0},{"id":"b","provider":"telegram","title":"B","preview":"","time":1,"unread":0}]}}\n' "$id" ;;
       *'"method":"messages"'*)
         printf '{"id":"%s","result":[{"id":"original","sender":"Tu","text":"","time":1,"outgoing":true,"media":{"name":"test.txt","mime":"text/plain","size":5,"kind":"document"}}]}\n' "$id" ;;
       *'"method":"prepareMedia"'*)
@@ -114,7 +120,7 @@ struct MediaTests {
         *'"fileName":"Immagine incollata.png"'*) [ "$(od -An -tx1 -N8 "$stage" | tr -d ' \n')" = 89504e470d0a1a0a ] || exit 2 ;;
         *) exit 3 ;;
         esac
-        for field in '"uploadID":"abc"' '"replyToID":"original"'; do
+        for field in '"uploadID":"abc"' '"replyToID":"original"' '"provider":"__provider__"'; do
             case "$line" in *"$field"*) ;; *) exit 3 ;; esac
         done
         case "$line" in

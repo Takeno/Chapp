@@ -16,7 +16,7 @@ struct MessageMedia: Decodable, Hashable {
 
     var label: String {
         switch kind {
-        case .image: "Foto"
+        case .image: mime == "image/gif" ? "GIF" : "Foto"
         case .sticker: animated == true ? "Sticker animato" : "Sticker"
         case .video: "Video"
         case .audio: "Audio"
@@ -62,11 +62,12 @@ struct MediaDraft: Identifiable {
         guard url.isFileURL else { throw MediaError.invalid }
         var url = url
         url.removeAllCachedResourceValues()
-        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .contentTypeKey])
+        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
         guard values.isRegularFile == true, values.isSymbolicLink != true else { throw MediaError.invalid }
         let size = Int64(values.fileSize ?? 0)
         guard size > 0 && size <= MessageMedia.maxBytes else { throw MediaError.size }
-        let type = values.contentType ?? UTType(filenameExtension: url.pathExtension) ?? .data
+        let type = (try? url.resourceValues(forKeys: [.contentTypeKey]).contentType)
+            ?? UTType(filenameExtension: url.pathExtension) ?? .data
         let kind: MessageMedia.Kind = type.conforms(to: .image) ? .image :
             type.conforms(to: .movie) ? .video : type.conforms(to: .audio) ? .audio : .document
         source = .file(url)

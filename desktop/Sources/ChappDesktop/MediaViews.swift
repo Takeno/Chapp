@@ -104,7 +104,7 @@ struct MediaBubble: View {
     @State private var visible = false
     @State private var image: CGImage?
     @State private var animation: LottieAnimation?
-    @State private var webP: WebPSticker?
+    @State private var raster: RasterAnimation?
     @State private var unsupportedSticker = false
     @State private var activeLoads = 0
     @State private var failure: String?
@@ -130,7 +130,7 @@ struct MediaBubble: View {
             return frame.maxY >= 0 && frame.minY <= viewportHeight
         } action: { visible = $0 }
         .task(id: visible) {
-            guard visible else { image = nil; animation = nil; webP = nil; return }
+            guard visible else { image = nil; animation = nil; raster = nil; return }
             guard showSticker || media.canAutoPreview, failure == nil else { return }
             do { try await Task.sleep(for: .milliseconds(160)) } catch { return }
             await load(.thumbnail)
@@ -139,8 +139,8 @@ struct MediaBubble: View {
 
     private var sticker: some View {
         ZStack {
-            if let webP {
-                WebPStickerArtwork(sticker: webP)
+            if let raster {
+                RasterAnimationArtwork(artwork: raster, label: raster.count > 1 ? "Sticker animato" : "Sticker")
             } else if let animation {
                 StickerArtwork(animation: animation)
             } else if let failure {
@@ -177,7 +177,9 @@ struct MediaBubble: View {
                 Button { request(.preview) } label: {
                     ZStack {
                         Theme.paper.opacity(0.55)
-                        if let image {
+                        if let raster {
+                            RasterAnimationArtwork(artwork: raster, label: "GIF")
+                        } else if let image {
                             Image(decorative: image, scale: 2).resizable().scaledToFit()
                         } else if loading {
                             ProgressView().controlSize(.small)
@@ -191,7 +193,7 @@ struct MediaBubble: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Apri foto in anteprima")
+                .accessibilityLabel(media.mime == "image/gif" ? "Apri GIF in anteprima" : "Apri foto in anteprima")
                 .disabled(loading)
             }
             HStack(spacing: 6) {
@@ -245,19 +247,25 @@ struct MediaBubble: View {
             let url = try await transfer.file(chat: chat, messageID: messageID, media: media, stickerPreview: renderSticker)
             guard !Task.isCancelled else { return }
             if renderSticker, visible {
-                if media.mime == "image/webp" {
-                    let raster = try? await StickerDecoder.shared.readWebP(url)
+                if let format = media.rasterStickerFormat(on: chat.provider) {
+                    let result = try? await StickerDecoder.shared.readRaster(url, format: format)
                     guard !Task.isCancelled, visible else { return }
-                    webP = raster
+                    raster = result
                 } else {
                     let vector = try? await StickerDecoder.shared.read(url, provider: chat.provider)
                     guard !Task.isCancelled, visible else { return }
                     animation = vector
                 }
-                unsupportedSticker = animation == nil && webP == nil
-            } else if media.isImage, image == nil, visible {
-                let result = await Task.detached { MediaTransfer.thumbnail(at: url) }.value
-                if !Task.isCancelled && visible { image = result }
+                unsupportedSticker = animation == nil && raster == nil
+            } else if media.isImage, image == nil, raster == nil, visible {
+                if media.kind != .sticker, media.mime == "image/gif", media.canAutoPreview {
+                    let result = try? await StickerDecoder.shared.readRaster(url, format: .gif)
+                    if !Task.isCancelled && visible { raster = result }
+                }
+                if raster == nil, !Task.isCancelled, visible {
+                    let result = await Task.detached { MediaTransfer.thumbnail(at: url) }.value
+                    if !Task.isCancelled && visible { image = result }
+                }
             }
             switch action {
             case .thumbnail: break

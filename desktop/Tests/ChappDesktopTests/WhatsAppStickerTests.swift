@@ -15,7 +15,8 @@ struct WhatsAppStickerTests {
             let other = MessageMedia(kind: kind, name: "sticker.webp", mime: "image/webp", size: 120)
             #expect(!other.canDisplaySticker(on: .whatsapp))
         }
-        let big = MessageMedia(kind: .sticker, name: "large.webp", mime: "image/webp", size: 1 + Int64(WebPSticker.byteLimit))
+        let big = MessageMedia(kind: .sticker, name: "large.webp", mime: "image/webp",
+                               size: 1 + Int64(RasterAnimation.Format.webP.byteLimit))
         #expect(!big.canDisplaySticker(on: .whatsapp))
         let vector = MessageMedia(kind: .sticker, name: "sticker.was", mime: "application/was", size: 123)
         #expect(vector.canDisplaySticker(on: .whatsapp))
@@ -23,10 +24,10 @@ struct WhatsAppStickerTests {
 
     @Test
     func readsWebPFramesWithNativeTiming() async throws {
-        let still = try WebPSticker(data: Self.single)
+        let still = try RasterAnimation(data: Self.single, format: .webP)
         #expect(still.count == 1)
         #expect(still.first.width == 32)
-        let sticker = try WebPSticker(data: Self.animated)
+        let sticker = try RasterAnimation(data: Self.animated, format: .webP)
         #expect(sticker.count == 2)
         let first = try #require(await sticker.frame(0))
         let second = try #require(await sticker.frame(1))
@@ -38,8 +39,9 @@ struct WhatsAppStickerTests {
 
     @Test
     func rejectsCorruptAndOversizedStickerFiles() {
-        for bytes in [Data("not a WebP".utf8), Self.single.prefix(12), Data(repeating: 0, count: WebPSticker.byteLimit + 1)] {
-            #expect(throws: StickerDecoder.Invalid.self) { try WebPSticker(data: bytes) }
+        let oversized = Data(repeating: 0, count: RasterAnimation.Format.webP.byteLimit + 1)
+        for bytes in [Data("not a WebP".utf8), Self.single.prefix(12), oversized] {
+            #expect(throws: StickerDecoder.Invalid.self) { try RasterAnimation(data: bytes, format: .webP) }
         }
     }
 

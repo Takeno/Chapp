@@ -30,8 +30,12 @@ Il motore sul Mac comunica con Discord via HTTPS e WebSocket, senza passare da B
 
 - Chapp mostra solo DM individuali già aperti con amici confermati. Per iniziare una nuova conversazione, aprila prima in Discord. Il Gateway dell’account può consegnare anche dati di server, gruppi e altri contatti. Chapp li filtra sul Mac e non importa quei messaggi nella cache.
 - Al collegamento Chapp richiede fino a 30 messaggi per ciascuna delle 10 chat più recenti. Per le altre chat richiede la stessa quantità alla prima apertura. I messaggi importati non generano notifiche. I messaggi successivi arrivano in tempo reale.
-- Puoi scrivere, rispondere e modificare testi fino a 2.000 unità UTF-16. Chapp ricontrolla l’amicizia su Discord prima di ogni invio e modifica. Se la verifica fallisce, l’operazione si ferma. Le chat vengono nascoste quando l’amicizia è revocata o la connessione viene meno.
-- Letture, silenziamento e chat fissate restano locali. Chapp mostra quando l’amico scrive, senza trasmettere la tua digitazione. Allegati e reazioni Discord non sono disponibili. I messaggi senza testo possono apparire come non supportati.
+- Puoi scrivere, rispondere e modificare testi fino a 2.000 unità UTF-16. Chapp ricontrolla l’amicizia su Discord prima degli invii, delle modifiche e delle operazioni sulle reazioni. Se la verifica fallisce, l’operazione si ferma. Le chat vengono nascoste quando l’amicizia è revocata o la connessione viene meno.
+- Letture, silenziamento e chat fissate restano locali. Chapp mostra quando l’amico scrive, senza trasmettere la tua digitazione.
+- Puoi aggiungere e rimuovere più reazioni Unicode sullo stesso messaggio. Le emoji personalizzate dei server e le super reazioni sono escluse.
+- Chapp mostra gli avatar degli amici e supporta foto, video, audio, documenti e GIF. In un messaggio con più allegati mostra il primo valido. Il limite locale è 32 MiB e Discord può applicare un limite di invio inferiore. Chapp recupera gli allegati dal CDN o dal proxy Discord senza inviare il token dell’account a questi host.
+- Gli sticker Discord compatibili in formato PNG, APNG, GIF e Lottie sono visibili nella conversazione. Dal menu contestuale scegli **Invia di nuovo lo sticker** e conferma per riutilizzarlo nella stessa chat, se Discord lo consente. La bozza rimane intatta.
+- Al primo avvio dopo l’aggiornamento, gli allegati e le reazioni dei messaggi già presenti vengono recuperati entro la finestra dello storico recente. I messaggi più vecchi possono continuare a comparire come non supportati.
 - **Account → Discord → Scollega Discord** interrompe il collegamento e rimuove la sessione dal Portachiavi. La cronologia resta nella cache SQLite locale, in chiaro, nascosta dall’inbox. Per revocare anche la sessione sul servizio, usa la gestione dei dispositivi in Discord.
 
 ### Configurare Telegram alla compilazione
@@ -70,7 +74,7 @@ Fai clic sulla citazione dentro una risposta per centrare il messaggio originale
 
 Passa il puntatore su un messaggio e fai clic sulla faccina accanto alla bolla, oppure scegli **Aggiungi reazione** dal menu contestuale. Scegli una delle sei emoji rapide o usa **+** per cercare nel catalogo in italiano o inglese. Puoi anche fare clic su una reazione già presente sotto il messaggio per aggiungere la tua al conteggio.
 
-Una spunta indica la tua reazione. Fai clic di nuovo sulla stessa emoji per rimuoverla o scegline un’altra per sostituirla. Se il servizio rifiuta la scelta, Chapp mostra l’errore e mantiene la reazione precedente.
+Una spunta indica le tue reazioni. Fai clic di nuovo sulla stessa emoji per rimuoverla. Scegliere un’altra emoji aggiunge una reazione su Discord e sostituisce la precedente su WhatsApp e Telegram. Se il servizio rifiuta la scelta, Chapp mostra l’errore e mantiene la reazione precedente.
 
 ### Messaggi non supportati
 
@@ -92,7 +96,7 @@ Usa la graffetta, premi **⌘U** o trascina un file nella chat. Puoi inviare una
 
 Per incollare uno screenshot, copia un’area dello schermo con **⌃⇧⌘4** e premi **⌘V** nel campo di scrittura. Puoi anche incollare una singola immagine copiata dal Finder. La miniatura compare nella bozza, il testo già scritto diventa la didascalia e la risposta selezionata resta attiva. Premi **Invio** per spedire o **×** per togliere l’immagine. L’incolla del testo rimane quello di macOS.
 
-Chapp scarica automaticamente le immagini visibili fino a 8 MiB, gli sticker Telegram fino a 64 KiB e gli sticker WhatsApp fino a 2 MiB quando entrano nell’area visibile. Per gli altri allegati il download parte su richiesta. Fai clic sull’allegato per aprire **Anteprima rapida** o sulla freccia di download per salvarne una copia. I formati visualizzabili e riproducibili dipendono da macOS. Il limite di 32 MiB vale anche per i download. Sono esclusi i media a visualizzazione singola e quelli con timer di autodistruzione.
+Quando entrano nell’area visibile, Chapp scarica automaticamente le immagini fino a 8 MiB, gli sticker Telegram fino a 64 KiB, quelli WhatsApp fino a 2 MiB e quelli Discord compatibili. Le GIF allegate entro 8 MiB si animano nella conversazione se compatibili. Le GIF incorporate come video si aprono in Anteprima rapida nei formati supportati da macOS. Per gli altri allegati il download parte su richiesta. Fai clic sull’allegato per aprire **Anteprima rapida** o sulla freccia di download per salvarne una copia. I formati visualizzabili e riproducibili dipendono da macOS. Il limite di 32 MiB vale anche per i download. Sono esclusi i media a visualizzazione singola e quelli con timer di autodistruzione.
 
 ### Sticker WhatsApp
 
@@ -141,7 +145,7 @@ ChappDesktop (SwiftUI) ── JSON su stdio ── chapp ── socket Unix ─�
 | `desktop/Sources/ChappDesktop/` | Viste e stato dell’inbox, DTO del contratto e trasporto asincrono. |
 | `engine/core/` | Contratti dei provider, identità dell’account, cronologia, reazioni, presenza temporanea e coda persistente delle letture. |
 | `engine/providers/whatsapp/` e `engine/providers/telegram/` | Login, sessioni, sincronizzazione recente, conversione di eventi e ID nativi. |
-| `engine/providers/discord/` | Accesso QR, Portachiavi, Gateway, filtro amici e messaggi privati di testo. |
+| `engine/providers/discord/` | Accesso QR, Portachiavi, Gateway, filtro amici, DM, reazioni, avatar e allegati. |
 | `engine/core/demo/` | Dati di esempio e risposta locale attraverso il contratto dei provider. |
 | `engine/host/` | Composizione dei connettori, ciclo di vita, socket e client IPC leggero. |
 
@@ -174,7 +178,7 @@ Per un nuovo connettore aggiungi l’asserzione `var _ core.Provider = (*Provide
 
 ### Reazioni nel core
 
-Il comando `react` imposta **una reazione emoji standard per account e messaggio**. Ripetere la stessa scelta la mantiene, cambiarla sostituisce la precedente e `"emoji":""` la rimuove. Omettere `emoji` è un errore. Quando fai clic sulla tua reazione, il client desktop invia esplicitamente la stringa vuota. Il motore risolve il messaggio originale nella conversazione indicata e salva la modifica dopo la conferma. Un rifiuto del servizio lascia intatto lo stato locale.
+Di norma `react` gestisce una reazione emoji standard per account e messaggio. Ripetere la stessa scelta la mantiene, cambiarla sostituisce la precedente e `"emoji":""` la rimuove. Omettere `emoji` è un errore. Per Discord il client invia la singola emoji e il campo booleano `removeReaction`. Il valore `true` la rimuove e `false` la aggiunge, preservando le altre reazioni. Il motore risolve il messaggio originale nella conversazione indicata e salva la modifica dopo la conferma. Un rifiuto del servizio lascia intatto lo stato locale.
 
 Ogni elemento di `Message.Reactions` riporta `emoji`, `count` e `mine`. Gli identificativi dei partecipanti rimangono privati nel motore. Il core riconosce una singola sequenza [Unicode Emoji 18.0](https://www.unicode.org/Public/18.0.0/emoji/emoji-test.txt) e unifica varianti come ❤ e ❤️. Per aggiornare i dati usa [lo script di generazione](scripts/reaction_emoji.py). La build include la [licenza Unicode](engine/core/internal/emoji/LICENSE.txt).
 
@@ -196,10 +200,11 @@ Una variazione effettiva incrementa la revisione della conversazione. Ordine, an
 | `send` | `provider`, `chatID`, `text`, `replyToID` facoltativo | Conferma dopo l’invio al provider e il salvataggio locale. |
 | `prepareMedia` | `provider`, `chatID` | Crea un file temporaneo privato e restituisce `path` e `uploadID`. Il client copia il contenuto nel file. |
 | `sendMedia` | `provider`, `chatID`, `uploadID`, `fileName`, `text` e `replyToID` facoltativi | Consuma il file una sola volta e invia l’allegato con l’eventuale didascalia e citazione. |
+| `sendSticker` | `provider`, `chatID`, `messageID` | Reinvia lo sticker Discord di un messaggio salvato nella stessa chat. |
 | `media` | `provider`, `chatID`, `messageID` | Recupera l’allegato dalla cache o dal servizio e restituisce il percorso locale in `path`. Per gli sticker WAS compatibili restituisce anche `stickerPath` con il JSON per l’anteprima. |
 | `recoverSticker` | `provider`, `chatID`, `messageID` | Chiede al telefono una copia di uno sticker ricevuto in una chat diretta WhatsApp, già identificato dalla sessione ma assente dalla cronologia locale. Importa lo sticker senza notifiche o nuovi non letti. Il file si scarica con `media`. |
 | `edit` | `provider`, `chatID`, `messageID`, `text` | Modifica un messaggio proprio, conservando ID, posizione e orario. |
-| `react` | `provider`, `chatID`, `messageID`, `emoji` | Imposta, sostituisce o rimuove la reazione. Rileggi `messages` dopo la conferma. |
+| `react` | `provider`, `chatID`, `messageID`, `emoji`, `removeReaction` facoltativo per Discord | Imposta, sostituisce o rimuove la reazione. Rileggi `messages` dopo la conferma. |
 | `refreshReactions` | `provider`, `chatID`, `messageIDs` | Su Telegram aggiorna da 1 a 100 ID distinti già nella chat, al massimo una volta ogni 15 secondi per chat. Il client può richiederlo per i messaggi visibili. Su servizi privi di `ReactionRefresher` restituisce `{}` senza accedere alla rete. |
 | `read` | `provider`, `chatID`, `throughID` | Richiede l’ID dell’ultimo messaggio visibile e accoda la sincronizzazione con il servizio selezionato. |
 | `typing` | `provider`, `chatID`, `active` | Segnala l’inizio o la fine della digitazione. |
@@ -207,7 +212,7 @@ Una variazione effettiva incrementa la revisione della conversazione. Ordine, an
 | `auth` | `provider`, `text` | Inoltra la risposta alla richiesta di accesso corrente. |
 | `info` | — | PID e modalità del demone, utili per misurare la memoria. |
 
-Una risposta di errore contiene `error` al posto di `result`. Un'interruzione durante `send` o `sendMedia` può lasciare l’esito incerto. Controlla la cronologia prima di ripetere l’invio.
+Una risposta di errore contiene `error` al posto di `result`. Un'interruzione durante `send`, `sendMedia` o `sendSticker` può lasciare l’esito incerto. Controlla la cronologia prima di ripetere l’invio.
 
 ## Dati e limiti del POC
 

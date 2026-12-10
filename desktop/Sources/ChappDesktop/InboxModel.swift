@@ -352,7 +352,7 @@ final class InboxModel {
     }
 
     func toggleReaction(_ emoji: String, messageID: String, in chat: ChatKey) async {
-        guard chat.provider.supportsReactions, selection == chat, connectionError == nil, !emoji.isEmpty,
+        guard selection == chat, connectionError == nil, !emoji.isEmpty,
               let message = messages.first(where: { $0.id == messageID }) else { return }
         let target = ReactionTarget(chat: chat, messageID: messageID)
         guard reacting.insert(target).inserted else { return }
@@ -361,12 +361,14 @@ final class InboxModel {
         reactionError = nil
         // The engine uses fully qualified emoji. Match presentation variants when toggling.
         let choice = emoji.replacingOccurrences(of: "\u{FE0F}", with: "")
-        let isMine = message.reactions.contains {
+        let mine = message.reactions.first {
             $0.mine && $0.emoji.replacingOccurrences(of: "\u{FE0F}", with: "") == choice
         }
+        let isDiscord = chat.provider == .discord
         do {
             _ = try await bridge.request("react", chat: chat, messageID: messageID,
-                                         emoji: isMine ? "" : emoji, as: EmptyResult.self)
+                                         emoji: isDiscord ? (mine?.emoji ?? emoji) : (mine == nil ? emoji : ""),
+                                         removeReaction: isDiscord ? mine != nil : nil, as: EmptyResult.self)
             guard selection == chat else { return }
             reloadThread()
             // A refresh from a concurrent change can supersede this request.
@@ -486,15 +488,46 @@ final class InboxModel {
     }
 
     private func canAttach(in chat: ChatKey) -> Bool {
-        chat.provider.supportsMedia && selection == chat && edits[chat] == nil && !sending.contains(chat)
+        selection == chat && edits[chat] == nil && !sending.contains(chat)
+    }
+
+    private func canSend(in chat: ChatKey) -> Bool {
+        canAttach(in: chat) && connectionError == nil
+    }
+
+    func canResendSticker(_ messageID: String, in chat: ChatKey) -> Bool {
+        chat.provider == .discord && canSend(in: chat) && accountSheet == nil
+            && messages.contains { $0.id == messageID && $0.media?.kind == .sticker }
+    }
+
+    func resendSticker(_ messageID: String, in chat: ChatKey) {
+        guard canResendSticker(messageID, in: chat) else { return }
+        sendMessage(to: chat) {
+            _ = try await self.bridge.request("sendSticker", chat: chat, messageID: messageID,
+                                              as: EmptyResult.self)
+        }
     }
 
     func send(to chat: ChatKey) {
         let draft = drafts[chat] ?? ""
         let attachment = attachments[chat]
-        guard selection == chat, edits[chat] == nil, !sending.contains(chat), connectionError == nil,
+        guard canSend(in: chat),
               attachment != nil || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let reply = replies[chat]
+        sendMessage(to: chat) {
+            if let attachment {
+                try await self.mediaTransfer.send(attachment, caption: draft, chat: chat, replyTo: reply?.quote.id)
+                if self.attachments[chat]?.id == attachment.id { self.attachments[chat] = nil }
+            } else {
+                _ = try await self.bridge.request("send", chat: chat, text: draft, replyToID: reply?.quote.id,
+                                                  as: EmptyResult.self)
+            }
+            if self.drafts[chat] == draft { self.drafts[chat] = nil }
+            if self.replies[chat]?.token == reply?.token { self.replies[chat] = nil }
+        }
+    }
+
+    private func sendMessage(to chat: ChatKey, perform: @escaping () async throws -> Void) {
         let pageAtSend = quoteRevision
         stopTyping(for: chat)
         sending.insert(chat)
@@ -502,15 +535,7 @@ final class InboxModel {
         Task {
             defer { sending.remove(chat) }
             do {
-                if let attachment {
-                    try await mediaTransfer.send(attachment, caption: draft, chat: chat, replyTo: reply?.quote.id)
-                    if attachments[chat]?.id == attachment.id { attachments[chat] = nil }
-                } else {
-                    _ = try await bridge.request("send", chat: chat, text: draft, replyToID: reply?.quote.id,
-                                                 as: EmptyResult.self)
-                }
-                if drafts[chat] == draft { drafts[chat] = nil }
-                if replies[chat]?.token == reply?.token { replies[chat] = nil }
+                try await perform()
                 if selection == chat {
                     if isViewingHistory && pageAtSend == quoteRevision {
                         showLatest(in: chat)
