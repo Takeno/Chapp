@@ -1,0 +1,196 @@
+# Chapp
+
+Client macOS per riunire le conversazioni WhatsApp e Telegram in un’inbox nativa. La modalità predefinita è **Live**, con un account personale per servizio. Il profilo demo usa dati separati.
+
+## Avvio rapido
+
+Servono macOS 14 o successivo, Go 1.26, Python 3 e gli strumenti da riga di comando Apple con Swift 6. Per la prima build occorre accesso al proxy dei moduli Go e a GitHub. SwiftPM scarica [Lottie](https://github.com/airbnb/lottie-spm), incluso nel bundle da `make build`.
+
+```sh
+make live
+```
+
+Per le aperture successive basta fare doppio clic su `build/Chapp.app`. Dopo l’aggiornamento esci con **⌘Q** e riapri il bundle. Al primo collegamento il client rileva il demone della versione precedente e lo riavvia sullo stesso profilo.
+
+Per le prove usa `make demo` oppure `CHAPP_MODE=demo ./build/Chapp.app/Contents/MacOS/ChappDesktop`. Il profilo demo contiene otto conversazioni locali e simula la digitazione prima della risposta automatica. I target di test selezionano esplicitamente questa modalità.
+
+## Collegare gli account
+
+Apri **Account** e scegli il servizio.
+
+- **WhatsApp** — Sul telefono scegli **Dispositivi collegati → Collega un dispositivo** e inquadra il QR mostrato da Chapp. Il connettore usa la libreria non ufficiale [whatsmeow](https://github.com/tulir/whatsmeow).
+- **Telegram** — Con l’app configurata, accedi con numero di telefono, codice di verifica ed eventuale password 2FA. Chapp riutilizza la sessione Telegram ai successivi avvii.
+
+### Configurare Telegram alla compilazione
+
+Ottieni le credenziali dell’applicazione su [my.telegram.org/apps](https://my.telegram.org/apps). Inseriscile in `.env.local` nella radice del progetto, già escluso da Git.
+
+```dotenv
+TELEGRAM_API_ID=
+TELEGRAM_API_HASH=
+```
+
+Esci da Chapp con **⌘Q** ed esegui `make live` per ricompilare e avviare l’app, oppure `make build` per creare soltanto il bundle. Dopo ogni modifica delle chiavi ricompila e riapri Chapp. Il client aggiorna automaticamente il demone residente alla prima connessione con la nuova configurazione.
+
+Puoi anche esportare entrambe le variabili prima della build. La coppia nell’ambiente di compilazione ha precedenza sul file. L’ID deve essere un intero positivo a 32 bit e l’hash deve contenere 32 cifre esadecimali. Con entrambi i valori vuoti rimangono disponibili WhatsApp e la demo. Una configurazione parziale o malformata interrompe la build.
+
+Il binario `chappd` contiene le credenziali Telegram, estraibili da chiunque disponga del bundle. Il file `.env.local` rimane nella cartella del progetto. Le credenziali precedentemente salvate nel Portachiavi rimangono lì e la nuova versione usa quelle incorporate.
+
+Se un demone rimane attivo dopo la chiusura forzata dell’app, usa `make stop-live` o `make stop-demo`.
+
+## Comandi della finestra
+
+- **Esc** chiude la chat selezionata e conserva la bozza.
+- **⌘W** chiude la finestra. Chapp rimane attiva e continua a ricevere i messaggi.
+- Fai clic sull’icona nel Dock o usa **⌘0** in Chapp per riaprire la finestra.
+- **⌘Q** termina Chapp e richiede l’arresto del motore del profilo corrente.
+
+Per correggere un messaggio di testo inviato fai clic destro e scegli **Modifica**. Con il campo di scrittura vuoto e attivo, **↑** richiama il tuo ultimo messaggio. **Invio** conferma la modifica, la **×** la annulla. La bozza della chat rimane disponibile. I servizi possono rifiutare modifiche in base al tempo trascorso e ai permessi della chat.
+
+Per rispondere fai doppio clic su una bolla o scegli **Rispondi** dal menu contestuale. L’anteprima sopra il campo di scrittura identifica il messaggio citato. La **×** rimuove la citazione e conserva la bozza. **Copia** copia l’intero testo del messaggio.
+
+Fai clic sulla citazione dentro una risposta per centrare il messaggio originale ed evidenziarlo per 2,5 secondi. Se è fuori dagli ultimi 200 messaggi, Chapp carica una porzione della cronologia locale. **Vai ai più recenti** riporta in fondo alla chat. Se il messaggio manca dalla cache, Chapp lo segnala e conserva la posizione corrente.
+
+## Emoji e allegati
+
+La faccina accanto al campo di scrittura apre il selettore emoji di macOS. Per cercare dalla tastiera scrivi `:` seguito da una lettera, ad esempio `:cuore` o `:coffee`. I suggerimenti usano un catalogo locale di nomi italiani e inglesi. Scegli con **↑** e **↓**, poi premi **Tab** o **Invio** per inserire l’emoji nella bozza. **Esc** chiude i suggerimenti.
+
+Usa la graffetta, premi **⌘U** o trascina un file nella chat. Puoi inviare una foto, un video, un audio o un documento per messaggio, fino a **32 MiB**. Aggiungi una didascalia facoltativa di massimo 1024 caratteri e premi **Invio**. Puoi anche rispondere a un messaggio con un allegato. Su WhatsApp le GIF e gli audio con didascalia vengono inviati come documenti.
+
+Per incollare uno screenshot, copia un’area dello schermo con **⌃⇧⌘4** e premi **⌘V** nel campo di scrittura. Puoi anche incollare una singola immagine copiata dal Finder. La miniatura compare nella bozza, il testo già scritto diventa la didascalia e la risposta selezionata resta attiva. Premi **Invio** per spedire o **×** per togliere l’immagine. L’incolla del testo rimane quello di macOS.
+
+Chapp scarica automaticamente le immagini visibili fino a 8 MiB, gli sticker Telegram fino a 64 KiB e gli sticker WhatsApp fino a 2 MiB quando entrano nell’area visibile. Per gli altri allegati il download parte su richiesta. Fai clic sull’allegato per aprire **Anteprima rapida** o sulla freccia di download per salvarne una copia. I formati visualizzabili e riproducibili dipendono da macOS. Il limite di 32 MiB vale anche per i download. Sono esclusi i media a visualizzazione singola e quelli con timer di autodistruzione.
+
+### Sticker WhatsApp
+
+Chapp mostra gli sticker WebP statici e animati e le animazioni vettoriali WhatsApp compatibili (`.was`) direttamente nella conversazione. Riconosce anche gli sticker inviati dai dispositivi collegati e quelli inclusi nella cronologia sincronizzata. Gli sticker che le versioni precedenti avevano scartato compaiono se WhatsApp li trasmette di nuovo. Le immagini WebP condivise come foto mantengono la visualizzazione normale.
+
+La riproduzione si ferma quando lo sticker esce dall’area visibile o la finestra perde il focus. Con **Riduci movimento** di macOS viene mostrato un fotogramma statico. La freccia salva l’originale. Gli sticker incompatibili restano disponibili come allegati, se il servizio ne consente ancora il download. Il supporto WhatsApp riguarda la visualizzazione e le citazioni. Allegare un WebP continua a inviarlo come file multimediale ordinario.
+
+### Sticker animati Telegram
+
+Chapp riproduce i file `.tgs` direttamente nella conversazione e nella bozza. L’animazione si ferma quando la finestra perde il focus. Con **Riduci movimento** di macOS vedi un fotogramma statico. La freccia sullo sticker salva il file originale.
+
+Per inviare uno sticker usa la graffetta o trascina il file `.tgs` nella chat Telegram e premi **Invio** senza didascalia. Il motore verifica i [requisiti del formato Telegram](https://core.telegram.org/stickers#animated-stickers) per dimensioni, durata e peso. Con una didascalia, su WhatsApp o in caso di rifiuto esplicito del formato sticker da parte di Telegram, Chapp invia il file come documento. Se l’animazione è danneggiata o incompatibile, il file resta accessibile come allegato.
+
+## Notifiche e conferme di lettura
+
+Al primo avvio live di Chapp.app, consenti le notifiche di macOS. Puoi modificare la scelta e la visibilità delle anteprime in **Impostazioni di Sistema → Notifiche → Chapp**. Chapp silenzia banner e suono per i messaggi della conversazione aperta quando la finestra è visibile e attiva. Le altre conversazioni continuano a generare avvisi. In secondo piano, con la finestra ridotta a icona o dopo **⌘W**, gli avvisi arrivano anche per la conversazione selezionata. Fai clic sull’avviso per riaprire la conversazione. Cronologia importata, modifiche, duplicati e messaggi propri restano silenziosi. La demo verifica gli eventi locali senza chiedere il permesso o mostrare banner.
+
+Il badge sul Dock mostra la somma dei messaggi da leggere di WhatsApp e Telegram, indipendentemente dai filtri della barra laterale. Si aggiorna anche a finestra chiusa e scompare quando il totale torna a zero.
+
+**Inviato** compare sotto l’ultimo messaggio accettato dal servizio. Nelle chat private WhatsApp e Telegram, **Letto alle HH:mm** compare sotto l’ultimo messaggio con lettura confermata dal destinatario. Se è anche l’ultimo invio, compare soltanto la conferma di lettura. Se il servizio conferma la lettura ma l’ora è sconosciuta, compare **Letto**. Chapp usa l’ora locale del Mac. Le letture parziali nei gruppi sono escluse.
+
+## Conversazioni e foto profilo
+
+Selezionando una conversazione, il cursore passa al campo del messaggio. WhatsApp e Telegram mostrano chi scrive sia nell’elenco sia sopra il campo di scrittura. Il badge **Demo** compare solo nel profilo di prova. La UI segnala l’attività mentre modifichi una bozza e la interrompe all’invio, al cambio di chat, alla perdita del focus o dopo quattro secondi di pausa. Il contenuto della bozza resta nella UI. L’engine fa scadere gli indicatori ricevuti dopo sette secondi senza aggiornamenti. WhatsApp richiede la presenza online per recapitare gli eventi di digitazione. Chapp la attiva mentre l’app è in primo piano.
+
+Le foto profilo di WhatsApp e Telegram compaiono nell’elenco, nell’intestazione della chat e accanto ai messaggi ricevuti. Chapp carica le miniature su richiesta. Quando il servizio non fornisce una foto, rimangono visibili le iniziali. La cache SQLite del profilo conserva le miniature con una validità di 24 ore e riprova dopo un’ora per le foto assenti o private. La UI ridimensiona le immagini e limita la cache in memoria a 4 MiB.
+
+Quando apri una conversazione in primo piano e l’ultimo messaggio diventa visibile, Chapp accoda le letture fino a quel punto. Su Telegram aggiorna la cronologia della chat, inclusi gruppi e canali. Su WhatsApp sincronizza lo stato con il telefono e invia le ricevute secondo le impostazioni di privacy. La coda SQLite sopravvive alla chiusura e riprova alla riconnessione. Per le chat già lette solo localmente, alla prima apertura Chapp sincronizza l’ultimo messaggio ricevuto fino al punto visualizzato.
+
+## Architettura
+
+```text
+ChappDesktop (SwiftUI) ── JSON su stdio ── chapp ── socket Unix ── chappd
+                                                                    │
+                                                        engine/core + SQLite
+                                                                    │
+                                                  core.Provider
+                                                       ┌────────────┴────────────┐
+                                                   whatsmeow                  gotd/td
+```
+
+| Percorso | Responsabilità |
+| --- | --- |
+| `desktop/Sources/ChappDesktop/` | Viste e stato dell’inbox, DTO del contratto e trasporto asincrono. |
+| `engine/core/` | Contratti dei provider, identità dell’account, cronologia, reazioni, presenza temporanea e coda persistente delle letture. |
+| `engine/providers/whatsapp/` e `engine/providers/telegram/` | Login, sessioni, sincronizzazione recente, conversione di eventi e ID nativi. |
+| `engine/core/demo/` | Dati di esempio e risposta locale attraverso il contratto dei provider. |
+| `engine/host/` | Composizione dei connettori, ciclo di vita, socket e client IPC leggero. |
+
+Il processo residente mantiene le connessioni anche a finestra chiusa. I cambiamenti generano una notifica sul socket. La UI aggiorna elenco e conversazione a partire dalla cache comune. Il piano e i criteri di verifica sono in [tasks/plan.md](tasks/plan.md).
+
+### Contratto dei connettori
+
+Ogni servizio registrato nell’engine deve implementare [`core.Provider`](engine/core/types.go). Il compilatore controlla i sette metodi anche per la demo.
+
+| Metodo | Comportamento richiesto |
+| --- | --- |
+| `Run` | Pubblica l’identità dell’account live prima dei dati, lo stato `ready` a ogni connessione, messaggi e avvio/fine della digitazione tramite `Event.Typing`. Usa gli stessi ID di chat e mittente per messaggi e digitazione. |
+| `Auth` | Gestisce la risposta alla richiesta di accesso attiva. |
+| `Send` | Invia il testo con l’eventuale riferimento nativo al messaggio citato e restituisce l’ID assegnato dal servizio. |
+| `Edit` | Modifica il testo di un messaggio proprio sul servizio. Restituisce successo dopo la conferma del servizio. |
+| `SetReaction` | Imposta la reazione dell’account al messaggio originale o la rimuove con una stringa vuota. Attende la conferma del servizio e restituisce l’eventuale aggiornamento nativo. |
+| `SetTyping` | Comunica inizio, rinnovo e fine della digitazione. Gli eventi offline scadono senza essere riprodotti alla riconnessione. |
+| `MarkRead` | Sincronizza le letture ricevute nella stessa chat. Restituisce successo dopo la conferma del servizio. Deve tollerare la ripetizione dello stesso gruppo di letture. |
+
+Un connettore che riceve conferme per i messaggi in uscita pubblica `Event.Read` con la chat, gli ID dei messaggi letti e `ReadAt` in secondi Unix. Il valore `-1` indica una lettura confermata senza data. Il core conserva la prima ora di lettura nota e aggiorna la revisione della chat senza alterare il numero di messaggi da leggere.
+
+Il core gestisce scadenza della digitazione, coda persistente e nuovi tentativi delle letture. La demo conferma le richieste in locale. Le foto profilo (`AvatarProvider`) e la presenza globale (`AvailabilityProvider`) rimangono estensioni facoltative.
+
+I connettori che gestiscono allegati implementano `MediaProvider` con `SendMedia` e `DownloadMedia`. La UI riceve i metadati in `Message.Media` e la didascalia in `Message.Text`. Il motore conserva separatamente i riferimenti privati necessari al download. Solo i metadati pubblici attraversano il canale JSON.
+
+Per un nuovo connettore aggiungi l’asserzione `var _ core.Provider = (*Provider)(nil)` e test del protocollo per gli eventi di digitazione in entrambe le direzioni, la conferma di lettura e gli errori del servizio. Il [test di una rete simulata](engine/core/provider_test.go) verifica il percorso comune. La UI riceve gli aggiornamenti tramite lo stesso contratto IPC per tutti i servizi.
+
+### Reazioni nel core
+
+Il comando `react` imposta **una reazione emoji standard per account e messaggio**. Ripetere la stessa scelta la mantiene, cambiarla sostituisce la precedente e `"emoji":""` la rimuove. Omettere `emoji` è un errore. Il motore risolve il messaggio originale nella conversazione indicata e salva la modifica dopo la conferma. Un rifiuto del servizio lascia intatto lo stato locale. Il client desktop può usare il contratto IPC descritto sotto. I controlli grafici per le reazioni restano fuori da questa modifica.
+
+Ogni elemento di `Message.Reactions` riporta `emoji`, `count` e `mine`. Gli identificativi dei partecipanti rimangono privati nel motore. Il core riconosce una singola sequenza [Unicode Emoji 18.0](https://www.unicode.org/Public/18.0.0/emoji/emoji-test.txt) e unifica varianti come ❤ e ❤️. Per aggiornare i dati usa [lo script di generazione](scripts/reaction_emoji.py). La build include la [licenza Unicode](engine/core/internal/emoji/LICENSE.txt).
+
+I connettori pubblicano `Event.Reactions` insieme al messaggio o come evento autonomo. WhatsApp specifica il partecipante e l’orario in millisecondi, anche per le rimozioni. Telegram fornisce i conteggi completi tramite `Summary` e può segnalare con `KeepMine` che la scelta personale è sconosciuta. Una lista vuota azzera i conteggi. `AsOf` indica quando è iniziato il recupero di una pagina, così una risposta lenta non annulla un evento più recente. Su Telegram il motore conserva le emoji personalizzate già selezionate quando aggiorna quelle standard. Le reazioni personalizzate e a pagamento non compaiono nei conteggi di Chapp.
+
+Una variazione effettiva incrementa la revisione della conversazione. Ordine, anteprima, stato di lettura e notifiche di nuovi messaggi restano invariati. Il motore conserva fino a 512 eventi anticipati per un massimo di 24 ore in attesa dei rispettivi messaggi.
+
+### Contratto IPC
+
+`chapp ipc` avvia il demone del profilo su richiesta. Ogni riga è un oggetto JSON UTF-8. Le risposte riportano l’ID della richiesta. Un evento spontaneo `{"event":"changed"}` richiede di rileggere i dati e può essere accorpato ad altri eventi. L’evento separato `incoming` contiene `provider`, `chatID`, `messageID`, `title`, `sender` e `text`. Il motore lo emette una volta per ciascun nuovo messaggio ricevuto dopo il salvataggio locale, solo ai client connessi.
+
+| Metodo | Input aggiuntivi | Risultato |
+| --- | --- | --- |
+| `snapshot` | — | Modalità, stati degli account e conversazioni ordinate per attività. |
+| `messages` | `provider`, `chatID`, `messageID` facoltativo | Ultimi 200 messaggi locali oppure il messaggio indicato e fino a 100 messaggi per lato, in ordine cronologico. Include `avatarID`, `edited`, `replyTo`, `reactions` quando presenti e gli indicatori `lastSent` e `lastReadAt` calcolati sull’intera chat. |
+| `avatar` | `provider`, `chatID` della chat o del mittente | Miniatura in `image` codificata in Base64 oppure `{}` se assente. La risposta è asincrona e usa l’ID della richiesta. |
+| `send` | `provider`, `chatID`, `text`, `replyToID` facoltativo | Conferma dopo l’invio al provider e il salvataggio locale. |
+| `prepareMedia` | `provider`, `chatID` | Crea un file temporaneo privato e restituisce `path` e `uploadID`. Il client copia il contenuto nel file. |
+| `sendMedia` | `provider`, `chatID`, `uploadID`, `fileName`, `text` e `replyToID` facoltativi | Consuma il file una sola volta e invia l’allegato con l’eventuale didascalia e citazione. |
+| `media` | `provider`, `chatID`, `messageID` | Recupera l’allegato dalla cache o dal servizio e restituisce il percorso locale in `path`. Per gli sticker WAS compatibili restituisce anche `stickerPath` con il JSON per l’anteprima. |
+| `recoverSticker` | `provider`, `chatID`, `messageID` | Chiede al telefono una copia di uno sticker ricevuto in una chat diretta WhatsApp, già identificato dalla sessione ma assente dalla cronologia locale. Importa lo sticker senza notifiche o nuovi non letti. Il file si scarica con `media`. |
+| `edit` | `provider`, `chatID`, `messageID`, `text` | Modifica un messaggio proprio, conservando ID, posizione e orario. |
+| `react` | `provider`, `chatID`, `messageID`, `emoji` | Imposta, sostituisce o rimuove la reazione. Rileggi `messages` dopo la conferma. |
+| `refreshReactions` | `provider`, `chatID`, `messageIDs` | Su Telegram aggiorna da 1 a 100 ID distinti già nella chat, al massimo una volta ogni 15 secondi per chat. Il client può richiederlo per i messaggi visibili. Su servizi privi di `ReactionRefresher` restituisce `{}` senza accedere alla rete. |
+| `read` | `provider`, `chatID`, `throughID` | Richiede l’ID dell’ultimo messaggio visibile e accoda la sincronizzazione con il servizio selezionato. |
+| `typing` | `provider`, `chatID`, `active` | Segnala l’inizio o la fine della digitazione. |
+| `foreground` | `active` | Aggiorna la presenza del client corrente. |
+| `auth` | `provider`, `text` | Inoltra la risposta alla richiesta di accesso corrente. |
+| `info` | — | PID e modalità del demone, utili per misurare la memoria. |
+
+Una risposta di errore contiene `error` al posto di `result`. Un'interruzione durante `send` o `sendMedia` può lasciare l’esito incerto. Controlla la cronologia prima di ripetere l’invio.
+
+## Dati e limiti del POC
+
+Il percorso predefinito è `~/Library/Application Support/Chapp/{demo,live}/`. Contiene cache, socket e sessioni con permessi riservati all’utente macOS. Il testo dei messaggi, le foto profilo, gli allegati nella cache `media/` e i file di sessione sono salvati su disco senza cifratura applicativa. Per usare un’altra coppia di account, assegna a `CHAPP_DATA_DIR` una directory separata prima dell’avvio. Il core associa ogni rete del profilo alla prima identità autenticata.
+
+WhatsApp importa fino a 30 giorni di cronologia resa disponibile dal telefono. Telegram prova a caricare fino a 40 chat principali e 20 archiviate, con 30 messaggi per chat e un limite di 45 secondi per la sincronizzazione iniziale. Chiamate, cancellazioni sincronizzate e avvio automatico al login sono fuori da questa versione. WhatsApp può cambiare il protocollo dei dispositivi collegati.
+
+## Verifiche
+
+```sh
+make test
+make smoke
+```
+
+Lo smoke test richiede Python 3 e usa una directory temporanea. Verifica invio di testo e allegati, aggiunta, sostituzione e rimozione delle reazioni, recupero dalla cache, indicatore di digitazione, risposta asincrona, lettura, distacco del client e ripristino dopo un riavvio completo del demone. Riporta l’RSS del solo engine demo.
+
+Per il collaudo live collega entrambi gli account e usa una chat di prova per ciascuna rete. Invia e ricevi un testo, chiudi la finestra con **⌘W**, fatti inviare un messaggio da un altro account e verifica che il clic sulla notifica riapra la chat giusta. Controlla anche l’aggiornamento di **Inviato** quando il destinatario legge un tuo messaggio. Ripeti dopo **⌘Q** e il riavvio dell’app per controllare il recupero delle sessioni. Per confrontare la memoria con l’obiettivo indicativo di 100 MB, misura i tre processi a sincronizzazione terminata, poi ripeti con la finestra chiusa. La somma degli RSS comprende pagine condivise e non equivale alla memoria fisica esclusiva.
+
+```sh
+ps -axo pid,rss,comm | grep -E '/(ChappDesktop|chappd|chapp)$'
+```
+
+### Misure sul Mac di sviluppo
+
+Prima della modifica del comportamento di **⌘W**, il 10 dicembre 2026, dopo un invio e una risposta in modalità demo, `footprint --noCategories` ha riportato **62 MB complessivi** con la finestra aperta. In quella versione alla chiusura dell’ultima finestra sono terminati SwiftUI e il client IPC. Il demone rimasto attivo misurava **circa 7 MB di footprint**. Gli RSS rilevati nelle due condizioni erano rispettivamente circa 138 MiB sommati e 18,4 MiB per il solo demone.
+
+Sono misure della build release arm64 con otto chat dimostrative. Il confronto con l’obiettivo di 100 MB con entrambi gli account collegati richiede una misura live dopo la sincronizzazione. Nel collaudo di rete è stato verificato l’arrivo di un QR WhatsApp dal servizio di pairing. La prova di invio, ricezione e ripristino delle sessioni personali richiede il collegamento degli account.

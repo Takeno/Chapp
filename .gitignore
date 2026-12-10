@@ -1,0 +1,9 @@
+/build/
+**/.build/
+**/.swiftpm/
+.DS_Store
+.env
+.env.*
+*.sqlite3*
+*.session
+__pycache__/

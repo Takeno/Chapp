@@ -1,0 +1,40 @@
+@testable import ChappDesktop
+import Foundation
+import Testing
+
+struct ChatTests {
+    @Test
+    func typingUpdatesLeaveHistoryUnchanged() throws {
+        let baseline = try chat(typing: "null", revision: 3)
+        let anonymous = try chat(typing: #"[""]"#, revision: 3)
+        let group = try chat(typing: #"["Ada","Lia"]"#, revision: 3)
+        let historicalMessage = try chat(typing: "null", revision: 4)
+
+        #expect(baseline.typingStatus == nil)
+        #expect(anonymous.typingStatus == "Sta scrivendo…")
+        #expect(group.typingStatus == "Ada e Lia stanno scrivendo…")
+        #expect(!anonymous.hasMessageChanges(since: baseline))
+        #expect(!group.hasMessageChanges(since: anonymous))
+        #expect(historicalMessage.hasMessageChanges(since: group))
+    }
+
+    @Test(arguments: [Provider.telegram, .whatsapp])
+    func readAcknowledgmentUsesTheSameGateForBothServices(provider: Provider) throws {
+        let baseline = try chat(typing: "null", revision: 3, provider: provider)
+        let unread = try chat(typing: "null", revision: 3, provider: provider, unread: 2)
+        let pendingHorizon = try chat(typing: "null", revision: 3, provider: provider, needsReadSync: true)
+        #expect(!baseline.awaitsReadAcknowledgment)
+        #expect(unread.awaitsReadAcknowledgment)
+        #expect(pendingHorizon.awaitsReadAcknowledgment)
+    }
+
+    private func chat(
+        typing: String, revision: Int, provider: Provider = .telegram, unread: Int = 0, needsReadSync: Bool = false
+    ) throws -> Chat {
+        let json = """
+        {"provider":"\(provider.rawValue)","id":"g1","title":"Gruppo","preview":"Ciao","time":1800000000,
+         "unread":\(unread),"typing":\(typing),"messageRevision":\(revision),"needsReadSync":\(needsReadSync)}
+        """
+        return try JSONDecoder().decode(Chat.self, from: Data(json.utf8))
+    }
+}

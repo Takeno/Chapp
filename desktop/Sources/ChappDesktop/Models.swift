@@ -1,0 +1,158 @@
+import Foundation
+
+enum Provider: String, CaseIterable, Codable, Hashable, Identifiable {
+    case whatsapp
+    case telegram
+
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .whatsapp: "WhatsApp"
+        case .telegram: "Telegram"
+        }
+    }
+}
+
+struct Account: Decodable, Identifiable {
+    let provider: Provider
+    let state: String
+    let detail: String?
+    let challenge: String?
+
+    var id: Provider { provider }
+}
+
+struct ChatKey: Hashable {
+    let provider: Provider
+    let rawID: String
+}
+
+struct Chat: Decodable, Identifiable {
+    let provider: Provider
+    let rawID: String
+    let title: String
+    let preview: String
+    let time: Int64
+    let unread: Int
+    let typing: [String]?
+    let messageRevision: Int64?
+    let readPending: Bool?
+    let needsReadSync: Bool?
+
+    var id: ChatKey { ChatKey(provider: provider, rawID: rawID) }
+    var displayTitle: String { title.isEmpty ? "Conversazione senza nome" : title }
+    var awaitsReadAcknowledgment: Bool { unread > 0 || needsReadSync == true }
+
+    var typingStatus: String? {
+        guard let typing, !typing.isEmpty else { return nil }
+        let names = typing.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if names.count == 1 {
+            return names[0].isEmpty ? "Sta scrivendo…" : "\(names[0]) sta scrivendo…"
+        }
+        if names.count == 2 && names.allSatisfy({ !$0.isEmpty }) {
+            return "\(names[0]) e \(names[1]) stanno scrivendo…"
+        }
+        return "Più persone stanno scrivendo…"
+    }
+
+    func hasMessageChanges(since previous: Chat?) -> Bool {
+        guard let previous else { return true }
+        return messageRevision != previous.messageRevision || time != previous.time
+            || preview != previous.preview || unread > previous.unread
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case provider, rawID = "id", title, preview, time, unread, typing, messageRevision, readPending, needsReadSync
+    }
+}
+
+struct Message: Decodable, Identifiable {
+    let id: String
+    let sender: String
+    var text: String
+    let time: Int64
+    let outgoing: Bool
+    let avatarID: String?
+    var edited: Bool?
+    let replyTo: MessageQuote?
+    let media: MessageMedia?
+
+    var preview: String { text.isEmpty ? media?.label ?? "" : text }
+    var lastSent: Bool?
+    var lastReadAt: Int64?
+
+    var receiptLabel: String? {
+        guard outgoing else { return nil }
+        if let lastReadAt {
+            if lastReadAt > 0 { return "Letto alle \(ChatTime.clock(lastReadAt))" }
+            if lastReadAt == -1 { return "Letto" }
+        }
+        return lastSent == true ? "Inviato" : nil
+    }
+}
+
+struct MessageQuote: Decodable {
+    let id: String
+    let sender: String
+    let text: String
+
+    var preview: String { text.isEmpty ? "Messaggio originale non disponibile" : text }
+}
+
+struct Snapshot: Decodable {
+    enum Mode: String, Decodable {
+        case demo
+        case live
+    }
+
+    let mode: Mode
+    let accounts: [Account]
+    let chats: [Chat]
+
+    var unreadCount: Int { chats.reduce(0) { $0 + $1.unread } }
+
+    private enum CodingKeys: String, CodingKey {
+        case mode, accounts, chats
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        mode = try values.decode(Mode.self, forKey: .mode)
+        accounts = try values.decodeIfPresent([Account].self, forKey: .accounts) ?? []
+        chats = try values.decodeIfPresent([Chat].self, forKey: .chats) ?? []
+    }
+}
+
+struct EmptyResult: Decodable {}
+
+enum ChatTime {
+    private static let locale = Locale(identifier: "it_IT")
+
+    static func date(_ seconds: Int64) -> Date {
+        Date(timeIntervalSince1970: TimeInterval(seconds))
+    }
+
+    static func clock(_ seconds: Int64) -> String {
+        date(seconds).formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).locale(locale))
+    }
+
+    static func inbox(_ seconds: Int64) -> String {
+        if seconds <= 0 { return "" }
+        let date = date(seconds)
+        if Calendar.current.isDateInToday(date) { return clock(seconds) }
+        if Calendar.current.isDateInYesterday(date) { return "Ieri" }
+        return date.formatted(.dateTime.day().month(.abbreviated).locale(locale))
+    }
+
+    static func day(_ seconds: Int64) -> String {
+        let date = date(seconds)
+        if Calendar.current.isDateInToday(date) { return "Oggi" }
+        if Calendar.current.isDateInYesterday(date) { return "Ieri" }
+        return date.formatted(.dateTime.day().month(.wide).year().locale(locale))
+    }
+
+    static func sameDay(_ left: Int64, _ right: Int64) -> Bool {
+        Calendar.current.isDate(date(left), inSameDayAs: date(right))
+    }
+}
