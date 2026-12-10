@@ -208,7 +208,7 @@ func TestNativeSequenceOrdersSameSecondHistory(t *testing.T) {
 	}
 }
 
-const revertOutgoingReads = `
+const revertOutgoingReads = revertUnsupportedMessages + `
         DROP TRIGGER match_early_read;
         DROP TABLE early_reads;
         DROP TRIGGER peer_read;

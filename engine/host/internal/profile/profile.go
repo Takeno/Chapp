@@ -8,7 +8,7 @@ import (
 )
 
 // Version 13 supports synced chat notification settings and local chat pins.
-const ProtocolVersion = 13
+const ProtocolVersion = 14
 
 // BuildConfig is the non-secret fingerprint shared by a matching client and daemon.
 var BuildConfig string

@@ -500,7 +500,7 @@ final class InboxModel {
     @discardableResult
     func beginEdit(_ messageID: String, in chat: ChatKey) -> Bool {
         guard selection == chat, !sending.contains(chat),
-              let message = messages.first(where: { $0.id == messageID && $0.outgoing && $0.media == nil }) else { return false }
+              let message = messages.first(where: { $0.id == messageID && $0.isEditableText }) else { return false }
         if let edit = edits[chat] { return edit.messageID == messageID && !edit.saving }
         stopTyping(for: chat)
         edits[chat] = MessageEdit(messageID: message.id, original: message.text, text: message.text)

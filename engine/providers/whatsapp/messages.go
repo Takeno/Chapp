@@ -7,6 +7,7 @@ import (
 
 	"chapp/core"
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/types"
@@ -239,6 +240,9 @@ func supportedChat(jid types.JID) bool {
 }
 
 func normalizeMessage(evt *events.Message, historyPhone types.JID, lookupPhone func(types.JID) types.JID) (core.Message, bool) {
+	if evt == nil {
+		return core.Message{}, false
+	}
 	info := evt.Info
 	if info.Timestamp.IsZero() || !supportedChat(info.Chat) || evt.IsEphemeral || evt.IsViewOnce {
 		return core.Message{}, false
@@ -254,6 +258,9 @@ func normalizeMessage(evt *events.Message, historyPhone types.JID, lookupPhone f
 	} else if evt.IsEdit || info.Edit == types.EditAttributeMessageEdit {
 		return core.Message{}, false
 	}
+	if id == "" || content.GetExtendedTextMessage().GetViewOnce() {
+		return core.Message{}, false
+	}
 	text := firstText(content.GetConversation(), content.GetExtendedTextMessage().GetText())
 	var media *core.Media
 	if item := mediaAttachment(content); item.media != nil {
@@ -262,8 +269,20 @@ func normalizeMessage(evt *events.Message, historyPhone types.JID, lookupPhone f
 		}
 		media, text = item.metadata(evt.IsLottieSticker), item.caption
 	}
-	if id == "" || (text == "" && (media == nil || edit != nil)) {
-		return core.Message{}, false
+	var unsupported *core.UnsupportedMessage
+	quoteContext := messageQuoteContext(content)
+	if text == "" && (media == nil || edit != nil) {
+		if edit != nil {
+			return core.Message{}, false
+		}
+		var nativeQuote *waE2E.ContextInfo
+		unsupported, text, nativeQuote = unsupportedMessage(evt, content)
+		if unsupported == nil {
+			return core.Message{}, false
+		}
+		if nativeQuote != nil {
+			quoteContext = nativeQuote
+		}
 	}
 	chat := messageChat(info.MessageSource, historyPhone, lookupPhone)
 	sender := firstText(info.PushName, info.Sender.User)
@@ -274,7 +293,7 @@ func normalizeMessage(evt *events.Message, historyPhone types.JID, lookupPhone f
 		ID: id, ChatID: chat.String(), NativeChatID: info.Chat.String(),
 		Sender: sender, SenderID: nativeID(info.Sender), Text: text,
 		Time: info.Timestamp.Unix(), Outgoing: info.IsFromMe, Edited: edit != nil,
-		Media: media, ReplyTo: incomingQuote(content, chat, info.Chat, lookupPhone),
+		Media: media, Unsupported: unsupported, ReplyTo: incomingQuote(quoteContext, chat, info.Chat, lookupPhone),
 	}, true
 }
 

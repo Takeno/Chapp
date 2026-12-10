@@ -13,7 +13,7 @@ func migrateMessages(db *sql.DB) error {
 	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version >= 6 {
+	if version >= 7 {
 		return nil
 	}
 	// 0 means no confirmation yet, 1 queued, 2 delivered to the provider.
@@ -72,7 +72,8 @@ func migrateMessages(db *sql.DB) error {
 			return err
 		}
 	}
-	_, err = tx.Exec(`
+	if version < 6 {
+		_, err = tx.Exec(`
     ALTER TABLE messages ADD COLUMN peer_read_at INTEGER NOT NULL DEFAULT 0;
     CREATE INDEX sent_timeline ON messages(provider,chat,ts,native_order) WHERE outgoing=1;
     CREATE INDEX seen_timeline ON messages(provider,chat,ts,native_order) WHERE outgoing=1 AND peer_read_at<>0;
@@ -91,7 +92,19 @@ func migrateMessages(db *sql.DB) error {
             WHERE rowid=new.rowid;
         DELETE FROM early_reads WHERE provider=new.provider AND chat=new.chat AND id=new.id;
     END;
-    PRAGMA user_version=6;`)
+    `)
+		if err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(`
+    ALTER TABLE messages ADD COLUMN unsupported_kind TEXT NOT NULL DEFAULT '';
+    ALTER TABLE messages ADD COLUMN unsupported_payload BLOB;
+    CREATE TRIGGER message_support_changed AFTER UPDATE OF unsupported_kind ON messages
+        WHEN old.unsupported_kind<>new.unsupported_kind BEGIN
+        UPDATE chats SET revision=revision+1 WHERE provider=new.provider AND id=new.chat;
+    END;
+    PRAGMA user_version=7;`)
 	if err != nil {
 		return err
 	}

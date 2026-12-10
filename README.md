@@ -51,6 +51,18 @@ Per rispondere fai doppio clic su una bolla o scegli **Rispondi** dal menu conte
 
 Fai clic sulla citazione dentro una risposta per centrare il messaggio originale ed evidenziarlo per 2,5 secondi. Se è fuori dagli ultimi 200 messaggi, Chapp carica una porzione della cronologia locale. **Vai ai più recenti** riporta in fondo alla chat. Se il messaggio manca dalla cache, Chapp lo segnala e conserva la posizione corrente.
 
+### Messaggi non supportati
+
+Chapp mostra **Unsupported message** e l’ID originale nella conversazione. Passa il puntatore sulla bolla per vedere il tipo nativo oppure scegli **Copia ID messaggio** dal menu contestuale. La cache locale `inbox.sqlite3` conserva il tipo nativo e, se disponibile entro 1 MiB per messaggio, il contenuto serializzato. Su WhatsApp usa il protobuf `waE2E.Message` con il contesto tecnico rimosso. Su Telegram usa l’oggetto media TL con l’identificatore del costruttore. Se il servizio consegna una versione supportata dello stesso messaggio, Chapp aggiorna la bolla e rimuove il payload diagnostico. Sono esclusi gli eventi di servizio, le modifiche a contenuto non supportato e i contenuti soggetti a restrizioni di condivisione, autodistruzione o visualizzazione singola.
+
+Per trovare il tipo e la dimensione del payload, apri il database con `sqlite3 -readonly` ed esegui questa query sostituendo `<id>` con l’ID copiato. Lo stesso ID può comparire in più chat o servizi, quindi verifica `provider` e `chat` nel risultato.
+
+```sql
+SELECT provider, chat, id, unsupported_kind, length(unsupported_payload) AS payload_bytes
+FROM messages
+WHERE id = '<id>' AND unsupported_kind <> '';
+```
+
 ## Emoji e allegati
 
 La faccina accanto al campo di scrittura apre il selettore emoji di macOS. Per cercare dalla tastiera scrivi `:` seguito da una lettera, ad esempio `:cuore` o `:coffee`. I suggerimenti usano un catalogo locale di nomi italiani e inglesi. Scegli con **↑** e **↓**, poi premi **Tab** o **Invio** per inserire l’emoji nella bozza. **Esc** chiude i suggerimenti.
@@ -157,7 +169,7 @@ Una variazione effettiva incrementa la revisione della conversazione. Ordine, an
 | `snapshot` | — | Modalità, stati degli account e conversazioni ordinate per attività. Ogni chat può includere `pinned: true` e `mutedUntil` per un silenziamento attivo. |
 | `setPinned` | `provider`, `chatID`, `active` | Fissa la chat nel profilo locale con `true` o la rimuove dalle fissate con `false`. |
 | `setMute` | `provider`, `chatID`, `mutedUntil` | Aggiorna le notifiche sul servizio. Usa `0` per riattivarle, `-1` per silenziare senza scadenza o una data futura in secondi Unix. |
-| `messages` | `provider`, `chatID`, `messageID` facoltativo | Ultimi 200 messaggi locali oppure il messaggio indicato e fino a 100 messaggi per lato, in ordine cronologico. Include `avatarID`, `edited`, `replyTo`, `reactions` quando presenti e gli indicatori `lastSent` e `lastReadAt` calcolati sull’intera chat. |
+| `messages` | `provider`, `chatID`, `messageID` facoltativo | Ultimi 200 messaggi locali oppure il messaggio indicato e fino a 100 messaggi per lato, in ordine cronologico. Include `avatarID`, `edited`, `replyTo`, `reactions` e `unsupported.kind` quando presenti e gli indicatori `lastSent` e `lastReadAt` calcolati sull’intera chat. Il payload nativo rimane nella cache locale. |
 | `avatar` | `provider`, `chatID` della chat o del mittente | Miniatura in `image` codificata in Base64 oppure `{}` se assente. La risposta è asincrona e usa l’ID della richiesta. |
 | `send` | `provider`, `chatID`, `text`, `replyToID` facoltativo | Conferma dopo l’invio al provider e il salvataggio locale. |
 | `prepareMedia` | `provider`, `chatID` | Crea un file temporaneo privato e restituisce `path` e `uploadID`. Il client copia il contenuto nel file. |

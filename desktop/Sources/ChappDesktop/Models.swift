@@ -91,10 +91,17 @@ struct Message: Decodable, Identifiable {
     var edited: Bool?
     let replyTo: MessageQuote?
     let media: MessageMedia?
-
-    var preview: String { text.isEmpty ? media?.label ?? "" : text }
+    let unsupported: UnsupportedMessage?
     var lastSent: Bool?
     var lastReadAt: Int64?
+
+    var preview: String {
+        if !text.isEmpty { return text }
+        if let media { return media.label }
+        return unsupported == nil ? "" : UnsupportedMessage.title
+    }
+
+    var isEditableText: Bool { outgoing && media == nil && unsupported == nil }
 
     var receiptLabel: String? {
         guard outgoing else { return nil }
@@ -104,6 +111,12 @@ struct Message: Decodable, Identifiable {
         }
         return lastSent == true ? "Inviato" : nil
     }
+}
+
+struct UnsupportedMessage: Decodable {
+    static let title = "Unsupported message"
+
+    let kind: String
 }
 
 struct MessageQuote: Decodable {

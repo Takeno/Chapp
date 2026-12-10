@@ -50,8 +50,26 @@ func TestRecoverMissingSticker(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	p.deliver(core.Event{History: true, Message: &core.Message{ChatID: "room", ID: "placeholder", Time: 90,
+		Unsupported: &core.UnsupportedMessage{Kind: "stickerMessage"}}})
+	req.MessageID = "placeholder"
+	for range 2 {
+		if _, err := engine.Handle(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.deliver(core.Event{History: true, Message: &core.Message{ChatID: "room", ID: "text", Time: 80, Text: "regular message"}})
+	req.MessageID = "text"
+	if _, err := engine.Handle(ctx, req); err == nil {
+		t.Fatal("attempted to recover an ordinary message as a sticker")
+	}
+	rows, err := store.Messages("network", "room")
+	if err != nil || len(rows) != 3 || rows[1].ID != "placeholder" || rows[1].Time != 90 || rows[1].Unsupported != nil ||
+		rows[1].Media == nil || rows[1].Media.Kind != "sticker" {
+		t.Fatalf("unexpected recovered message: %+v, error %v", rows, err)
+	}
 	chats, err := store.Chats()
-	if err != nil || len(chats) != 1 || chats[0].Unread != 0 || chats[0].Preview != "Sticker" || p.calls != 1 {
+	if err != nil || len(chats) != 1 || chats[0].Unread != 0 || chats[0].Preview != "Sticker" || p.calls != 2 {
 		t.Fatalf("unexpected history: %+v, calls %d, error %v", chats, p.calls, err)
 	}
 	select {

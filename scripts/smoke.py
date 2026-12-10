@@ -137,7 +137,7 @@ def smoke(env, directory):
         chat = cli.request("snapshot")["chats"][0]
         assert chat["pinned"] and chat["mutedUntil"] == -1
         info = cli.request("info")
-        assert info["protocol"] == 13
+        assert info["protocol"] == 14
         pid = info["pid"]
         assert len(cli.incoming) == 1
     finally:

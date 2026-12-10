@@ -133,11 +133,14 @@ func parseReplyAuthor(raw string) types.JID {
 	}
 }
 
-func incomingQuote(content *waE2E.Message, chat, nativeChat types.JID, lookupPhone func(types.JID) types.JID) *core.Quote {
-	info := content.GetExtendedTextMessage().GetContextInfo()
+func messageQuoteContext(content *waE2E.Message) *waE2E.ContextInfo {
 	if a := mediaAttachment(content); a.media != nil {
-		info = a.media.GetContextInfo()
+		return a.media.GetContextInfo()
 	}
+	return content.GetExtendedTextMessage().GetContextInfo()
+}
+
+func incomingQuote(info *waE2E.ContextInfo, chat, nativeChat types.JID, lookupPhone func(types.JID) types.JID) *core.Quote {
 	if info.GetStanzaID() == "" {
 		return nil
 	}
@@ -149,7 +152,9 @@ func incomingQuote(content *waE2E.Message, chat, nativeChat types.JID, lookupPho
 	}
 	quote := &core.Quote{ID: info.GetStanzaID(), SenderID: nativeID(parseReplyAuthor(info.GetParticipant()))}
 	quoted := (&events.Message{RawMessage: info.GetQuotedMessage()}).UnwrapRaw()
-	if !quoted.IsEphemeral && !quoted.IsViewOnce {
+	quotedContext := messageQuoteContext(quoted.Message)
+	if !quoted.IsEphemeral && !quoted.IsViewOnce && !unavailableDiagnosticContent(quoted.Message) &&
+		!quoted.Message.GetExtendedTextMessage().GetViewOnce() && quotedContext.GetExpiration() == 0 {
 		if a := mediaAttachment(quoted.Message); a.media != nil {
 			if a.viewOnce {
 				return quote

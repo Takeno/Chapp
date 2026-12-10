@@ -65,10 +65,16 @@ func (s *Store) Close() error { return s.db.Close() }
 func apply(tx *sql.Tx, event Event) error {
 	if event.EditOnly {
 		m := event.Message
-		if m == nil || m.ID == "" || m.ChatID == "" || (m.Text == "" && m.Media == nil) {
+		if m == nil || m.ID == "" || m.ChatID == "" {
 			return errors.New("Modifica senza messaggio valido")
 		}
-		res, err := tx.Exec(`UPDATE messages SET body=?,edited=1
+		if m.Unsupported != nil {
+			return nil
+		}
+		if m.Text == "" && m.Media == nil {
+			return errors.New("Modifica senza messaggio valido")
+		}
+		res, err := tx.Exec(`UPDATE messages SET body=?,edited=1,unsupported_kind='',unsupported_payload=NULL
             WHERE provider=? AND chat=? AND id=? AND outgoing=?
               AND (outgoing=1 OR sender_id='' OR sender_id=?)`,
 			m.Text, event.Provider, m.ChatID, m.ID, m.Outgoing, m.SenderID)
@@ -96,28 +102,57 @@ func apply(tx *sql.Tx, event Event) error {
 		if m.ReplyTo != nil && m.ReplyTo.ID != "" {
 			quote = *m.ReplyTo
 		}
-		_, err := tx.Exec(`INSERT INTO messages(provider,chat,id,sender,body,ts,outgoing,unread,sender_id,native_chat,native_order,edited,reply_id,reply_sender,reply_body)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(provider,chat,id) DO UPDATE SET
-			    sender_id=COALESCE(NULLIF(messages.sender_id,''),excluded.sender_id),
-			    native_chat=COALESCE(NULLIF(messages.native_chat,''),excluded.native_chat),
-			    body=CASE WHEN excluded.edited AND NOT messages.edited THEN excluded.body ELSE messages.body END,
-			    edited=MAX(messages.edited,excluded.edited),
-                reply_id=COALESCE(NULLIF(messages.reply_id,''),excluded.reply_id),
-                reply_sender=COALESCE(NULLIF(messages.reply_sender,''),excluded.reply_sender),
-                reply_body=COALESCE(NULLIF(messages.reply_body,''),excluded.reply_body)
-			WHERE messages.outgoing=excluded.outgoing AND (
-                    (messages.sender_id='' AND excluded.sender_id<>'')
-                    OR (excluded.edited AND NOT messages.edited)
-                    OR (excluded.reply_id<>'' AND (messages.reply_id='' OR (messages.reply_id=excluded.reply_id AND messages.reply_body='' AND excluded.reply_body<>''))))`,
+		var kind string
+		var payload []byte
+		conflict := upsertSupportedMessage
+		if m.Unsupported != nil {
+			kind, payload = m.Unsupported.Kind, m.Unsupported.Payload
+			if kind == "" {
+				kind = "unknown"
+			}
+			if len(payload) == 0 || len(payload) > maxUnsupportedPayloadBytes {
+				payload = nil
+			}
+			conflict = fillUnsupportedPayload
+		}
+		_, err := tx.Exec(`INSERT INTO messages(provider,chat,id,sender,body,ts,outgoing,unread,sender_id,native_chat,native_order,
+			edited,reply_id,reply_sender,reply_body,unsupported_kind,unsupported_payload)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(provider,chat,id) DO UPDATE SET `+conflict,
 			event.Provider, m.ChatID, m.ID, m.Sender, m.Text, m.Time, m.Outgoing,
-			!m.Outgoing && !event.History, m.SenderID, m.NativeChatID, m.Sequence, m.Edited, quote.ID, quote.Sender, quote.Text)
-		if err == nil && m.Media != nil {
+			!m.Outgoing && !event.History, m.SenderID, m.NativeChatID, m.Sequence, m.Edited, quote.ID, quote.Sender, quote.Text, kind, payload)
+		if err == nil && m.Media != nil && m.Unsupported == nil {
 			return storeMedia(tx, event.Provider, *m, m.Edited)
 		}
 		return err
 	}
 	return nil
 }
+
+// An unsupported redelivery can fill in missing raw bytes for the same kind.
+// The original message's content and read state remain intact.
+const fillUnsupportedPayload = `
+	unsupported_payload=excluded.unsupported_payload
+	WHERE messages.outgoing=excluded.outgoing AND messages.unsupported_kind=excluded.unsupported_kind
+		AND messages.unsupported_payload IS NULL AND excluded.unsupported_payload IS NOT NULL`
+
+const maxUnsupportedPayloadBytes = 1 << 20
+
+// A supported delivery can replace a placeholder in place, keeping its position
+// and any read, reaction, or reply state associated with the existing row.
+const upsertSupportedMessage = `
+	sender_id=COALESCE(NULLIF(messages.sender_id,''),excluded.sender_id),
+	native_chat=COALESCE(NULLIF(messages.native_chat,''),excluded.native_chat),
+	body=CASE WHEN messages.unsupported_kind<>'' OR (excluded.edited AND NOT messages.edited) THEN excluded.body ELSE messages.body END,
+	edited=CASE WHEN messages.unsupported_kind<>'' THEN excluded.edited ELSE MAX(messages.edited,excluded.edited) END,
+	reply_id=COALESCE(NULLIF(messages.reply_id,''),excluded.reply_id),
+	reply_sender=COALESCE(NULLIF(messages.reply_sender,''),excluded.reply_sender),
+	reply_body=COALESCE(NULLIF(messages.reply_body,''),excluded.reply_body),
+	unsupported_kind='', unsupported_payload=NULL
+	WHERE messages.outgoing=excluded.outgoing AND (
+		messages.unsupported_kind<>''
+		OR (messages.sender_id='' AND excluded.sender_id<>'')
+		OR (excluded.edited AND NOT messages.edited)
+		OR (excluded.reply_id<>'' AND (messages.reply_id='' OR (messages.reply_id=excluded.reply_id AND messages.reply_body='' AND excluded.reply_body<>''))))`
 
 func (s *Store) Apply(event Event) error {
 	_, _, err := s.applyEvent(event, false)
@@ -205,7 +240,7 @@ func (s *Store) SeedOnce(events []Event) error {
 }
 
 func (s *Store) Chats() ([]ChatRow, error) {
-	rows, err := s.db.Query(`SELECT c.provider,c.id,c.title,COALESCE(NULLIF(m.body,''),a.label,''),COALESCE(m.ts,0), c.revision,
+	rows, err := s.db.Query(`SELECT c.provider,c.id,c.title,COALESCE(NULLIF(m.body,''),` + unsupportedPreviewSQL("m") + `,a.label,''),COALESCE(m.ts,0), c.revision,
 		EXISTS(SELECT 1 FROM messages p WHERE p.provider=c.provider AND p.chat=c.id AND p.receipt_state=1),
 		COALESCE((SELECT r.unread=0 AND r.receipt_state=0 FROM messages r
 		    WHERE r.provider=c.provider AND r.chat=c.id AND r.outgoing=0
@@ -258,8 +293,14 @@ func (s *Store) HasChat(provider, id string) (bool, error) {
 
 // Reply references never cross a chat or account, even when two services
 // reuse a native ID. Prefer the provider's snapshot over the fallback join.
-const messageColumns = `m.id,m.chat,m.sender,m.body,m.ts,m.outgoing,m.sender_id,m.native_chat,m.native_order,m.edited,
-    m.reply_id,COALESCE(NULLIF(m.reply_sender,''),q.sender,''),COALESCE(NULLIF(m.reply_body,''),NULLIF(q.body,''),qa.label,''),COALESCE(q.sender_id,''),COALESCE(a.metadata,''),COALESCE(rx.summary,'')`
+var messageColumns = `m.id,m.chat,m.sender,m.body,m.ts,m.outgoing,m.sender_id,m.native_chat,m.native_order,m.edited,m.unsupported_kind,
+    m.reply_id,COALESCE(NULLIF(m.reply_sender,''),q.sender,''),COALESCE(NULLIF(m.reply_body,''),NULLIF(q.body,''),` +
+	unsupportedPreviewSQL("q") + `,qa.label,''),COALESCE(q.sender_id,''),COALESCE(a.metadata,''),COALESCE(rx.summary,'')`
+
+func unsupportedPreviewSQL(alias string) string {
+	return "CASE WHEN " + alias + ".unsupported_kind<>'' THEN '" + unsupportedMessagePreview + "' END"
+}
+
 const joinQuote = ` LEFT JOIN messages q ON q.provider=m.provider AND q.chat=m.chat AND q.id=m.reply_id
     LEFT JOIN attachments a ON a.provider=m.provider AND a.chat=m.chat AND a.id=m.id
     LEFT JOIN reaction_state rx ON rx.provider=m.provider AND rx.chat=m.chat AND rx.id=m.id
@@ -275,11 +316,14 @@ const markerColumns = `,NULL,
 
 func scanMessage(row interface{ Scan(...any) error }) (Message, error) {
 	var m Message
-	var metadata, reactions string
+	var metadata, reactions, unsupportedKind string
 	var ref []byte
 	var quote Quote
-	err := row.Scan(&m.ID, &m.ChatID, &m.Sender, &m.Text, &m.Time, &m.Outgoing, &m.SenderID, &m.NativeChatID, &m.Sequence, &m.Edited,
+	err := row.Scan(&m.ID, &m.ChatID, &m.Sender, &m.Text, &m.Time, &m.Outgoing, &m.SenderID, &m.NativeChatID, &m.Sequence, &m.Edited, &unsupportedKind,
 		&quote.ID, &quote.Sender, &quote.Text, &quote.SenderID, &metadata, &reactions, &ref, &m.LastSent, &m.LastReadAt)
+	if unsupportedKind != "" {
+		m.Unsupported = &UnsupportedMessage{Kind: unsupportedKind}
+	}
 	if err == nil && reactions != "" {
 		if err = json.Unmarshal([]byte(reactions), &m.Reactions); err != nil {
 			return Message{}, err
@@ -312,10 +356,10 @@ func (s *Store) message(provider, chat, id string) (Message, error) {
 }
 
 func (s *Store) Messages(provider, id string) ([]Message, error) {
-	rows, err := s.db.Query("SELECT "+messageColumns+markerColumns+` FROM (
-        SELECT *,rowid AS seq FROM messages WHERE provider=?1 AND chat=?2
-        ORDER BY ts DESC,native_order DESC,rowid DESC LIMIT 200
-    ) m`+joinQuote+"ORDER BY m.ts,m.native_order,m.seq", provider, id)
+	rows, err := s.db.Query("SELECT "+messageColumns+markerColumns+" FROM messages m"+joinQuote+`
+        WHERE m.rowid IN (SELECT rowid FROM messages WHERE provider=?1 AND chat=?2
+            ORDER BY ts DESC,native_order DESC,rowid DESC LIMIT 200)
+        ORDER BY m.ts,m.native_order,m.rowid`, provider, id)
 	if err != nil {
 		return nil, err
 	}

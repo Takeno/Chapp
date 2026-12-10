@@ -17,12 +17,13 @@ func (e *Engine) recoverSticker(ctx context.Context, p Provider, req Request) er
 	if !ok || !e.ready(req.Provider) || strings.TrimSpace(req.MessageID) == "" {
 		return errors.New("Recupero sticker non disponibile")
 	}
-	var exists bool
-	if err := e.store.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM messages WHERE provider=? AND chat=? AND id=?)",
-		req.Provider, req.ChatID, req.MessageID).Scan(&exists); err != nil {
+	var needsRecovery bool
+	if err := e.store.db.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM messages
+		WHERE provider=? AND chat=? AND id=? AND (unsupported_kind='' OR outgoing=1))`,
+		req.Provider, req.ChatID, req.MessageID).Scan(&needsRecovery); err != nil {
 		return err
 	}
-	if !exists {
+	if needsRecovery {
 		if err := source.RecoverSticker(ctx, req.ChatID, req.MessageID); err != nil {
 			return err
 		}

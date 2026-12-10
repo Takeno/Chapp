@@ -20,10 +20,11 @@ type Quote struct {
 }
 
 type Message struct {
-	Reactions []Reaction `json:"reactions,omitempty"`
-	Media     *Media     `json:"media,omitempty"`
-	ReplyTo   *Quote     `json:"replyTo,omitempty"`
-	Sequence  int        `json:"-"` // Optional native tie-breaker for messages in the same second.
+	Unsupported *UnsupportedMessage `json:"unsupported,omitempty"`
+	Reactions   []Reaction          `json:"reactions,omitempty"`
+	Media       *Media              `json:"media,omitempty"`
+	ReplyTo     *Quote              `json:"replyTo,omitempty"`
+	Sequence    int                 `json:"-"` // Optional native tie-breaker for messages in the same second.
 	// The UI uses AvatarID as an opaque peer key. Receipt routing stays in the engine.
 	SenderID     string `json:"-"`
 	NativeChatID string `json:"-"`
@@ -37,6 +38,13 @@ type Message struct {
 	Edited       bool   `json:"edited,omitempty"`
 	LastSent     bool   `json:"lastSent,omitempty"`
 	LastReadAt   int64  `json:"lastReadAt,omitempty"`
+}
+
+// UnsupportedMessage preserves the native type and optional serialized content.
+// Payload stays in the local store and is excluded from IPC.
+type UnsupportedMessage struct {
+	Kind    string `json:"kind"`
+	Payload []byte `json:"-"`
 }
 
 const MaxMediaBytes = 32 << 20

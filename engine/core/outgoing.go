@@ -12,6 +12,9 @@ func (e *Engine) edit(ctx context.Context, p Provider, req Request) (any, error)
 	if err != nil {
 		return nil, err
 	}
+	if original.Unsupported != nil {
+		return nil, errors.New("La modifica dei messaggi non supportati non è disponibile")
+	}
 	if original.Media != nil {
 		return nil, errors.New("La modifica degli allegati non è disponibile")
 	}

@@ -4,6 +4,47 @@ import Testing
 
 struct MessageComposerTests {
     @Test @MainActor
+    func unsupportedOutgoingMessageCanBeQuotedButCannotBeEdited() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let bridge = try makeBridge(in: directory)
+        let model = InboxModel(bridge: bridge)
+        model.start()
+        try await waitUntil { model.messages.last?.id == "outgoing" }
+
+        let chat = try #require(model.selectedChat)
+        let id = "8391046275820416435"
+        #expect(!model.beginEdit(id, in: chat.id))
+        #expect(model.edits[chat.id] == nil)
+        #expect(model.beginReply(id, in: chat.id))
+        #expect(model.replies[chat.id]?.quote.id == id)
+        #expect(model.replies[chat.id]?.quote.preview == "Unsupported message")
+
+        bridge.onDisconnect = nil
+        _ = try? await bridge.request("quit-fixture", as: EmptyResult.self)
+    }
+
+    @Test
+    func unsupportedMetadataPreservesTextAndUsesTheFallbackOnlyWhenNeeded() throws {
+        let decoder = JSONDecoder()
+        let unsupported = try decoder.decode(Message.self, from: Data(#"""
+        {"id":"3A9A929746D402C2F3DE","sender":"Lia","text":"Una didascalia","time":0,"outgoing":false,
+         "unsupported":{"kind":"interactiveMessage"}}
+        """#.utf8))
+        #expect(unsupported.id == "3A9A929746D402C2F3DE")
+        #expect(unsupported.unsupported?.kind == "interactiveMessage")
+        #expect(unsupported.text == "Una didascalia")
+        #expect(unsupported.preview == "Una didascalia")
+
+        let textMessage = try decoder.decode(Message.self, from: Data(#"""
+        {"id":"3A9A929746D402C2F3DF","sender":"Tu","text":"Unsupported message","time":0,"outgoing":true}
+        """#.utf8))
+        #expect(textMessage.unsupported == nil)
+        #expect(textMessage.isEditableText)
+    }
+
+    @Test @MainActor
     func notificationOpensChatAcrossFiltersAndReturnsToRecentMessages() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
@@ -71,6 +112,7 @@ struct MessageComposerTests {
         try await waitUntil { model.edits[chat.id]?.saving == true }
         model.select(other, userInitiated: true)
         #expect(model.edits[other.id] == nil)
+        try Data().write(to: directory.appendingPathComponent("finish-edit"))
         await save.value
         #expect(model.selection == other.id)
         #expect(model.edits[chat.id] == nil)
@@ -148,17 +190,18 @@ struct MessageComposerTests {
     }
 
     @MainActor
-    private func waitUntil(_ condition: () -> Bool) async throws {
+    private func waitUntil(sourceLocation: SourceLocation = #_sourceLocation, _ condition: () -> Bool) async throws {
         let timeout = ContinuousClock.now.advanced(by: .seconds(2))
         while !condition() && ContinuousClock.now < timeout {
             try await Task.sleep(for: .milliseconds(5))
         }
-        try #require(condition())
+        try #require(condition(), sourceLocation: sourceLocation)
     }
 
     private static let fixture = #"""
     #!/bin/sh
     [ "$1" = ipc ] || exit 1
+    fixture_dir=$(dirname "$0")
     text=Originale
     edited=false
     revision=1
@@ -173,7 +216,7 @@ struct MessageComposerTests {
       *'"method":"messages"'*)
         case "$line" in
         *'"chatID":"chat"'*)
-          printf '{"id":"%s","result":[{"id":"incoming","text":"Ciao","sender":"Lia","time":1800000000,"outgoing":false},{"id":"outgoing","text":"%s","sender":"Tu","time":1800000001,"outgoing":true,"edited":%s}%s]}\n' "$id" "$text" "$edited" "$reply"
+          printf '{"id":"%s","result":[{"id":"incoming","text":"Ciao","sender":"Lia","time":1800000000,"outgoing":false},{"id":"8391046275820416435","text":"","sender":"Tu","time":1800000000,"outgoing":true,"unsupported":{"kind":"messageMediaPoll"}},{"id":"outgoing","text":"%s","sender":"Tu","time":1800000001,"outgoing":true,"edited":%s}%s]}\n' "$id" "$text" "$edited" "$reply"
           ;;
         *'"chatID":"other"'*) printf '{"id":"%s","result":[]}\n' "$id" ;;
         *) exit 2 ;;
@@ -186,7 +229,13 @@ struct MessageComposerTests {
         case "$line" in
         *'"text":"Rifiuta"'*) printf '{"id":"%s","error":"Modifica rifiutata"}\n' "$id" ;;
         *'"text":"Testo corretto"'*)
-          sleep 0.10
+          # Keep the save in flight until the test switches conversations.
+          attempts=0
+          while [ ! -f "$fixture_dir/finish-edit" ]; do
+            [ -d "$fixture_dir" ] && [ "$attempts" -lt 200 ] || exit 3
+            attempts=$((attempts + 1))
+            sleep 0.02
+          done
           text="Testo corretto"
           preview="$text"
           edited=true

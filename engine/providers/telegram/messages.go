@@ -17,14 +17,19 @@ import (
 func chatID(peer tg.PeerClass) string {
 	switch peer := peer.(type) {
 	case *tg.PeerUser:
-		return "user:" + strconv.FormatInt(peer.UserID, 10)
+		if peer != nil && peer.UserID > 0 {
+			return "user:" + strconv.FormatInt(peer.UserID, 10)
+		}
 	case *tg.PeerChat:
-		return "chat:" + strconv.FormatInt(peer.ChatID, 10)
+		if peer != nil && peer.ChatID > 0 {
+			return "chat:" + strconv.FormatInt(peer.ChatID, 10)
+		}
 	case *tg.PeerChannel:
-		return "channel:" + strconv.FormatInt(peer.ChannelID, 10)
-	default:
-		return ""
+		if peer != nil && peer.ChannelID > 0 {
+			return "channel:" + strconv.FormatInt(peer.ChannelID, 10)
+		}
 	}
+	return ""
 }
 
 func parseChatID(value string) tg.PeerClass {
@@ -145,18 +150,22 @@ func (c *connection) messageEvent(ctx context.Context, entities tg.Entities, val
 		return core.Event{}
 	}
 	reactions, hasReactions := message.GetReactions()
-	if event.EditOnly && message.EditDate == 0 {
-		// Telegram can deliver reaction changes as an edit without an edit date.
+	var media *core.Media
+	var unsupported *core.UnsupportedMessage
+	if attachment := nativeAttachment(message); attachment != nil {
+		media = &attachment.media
+	} else if message.Date > 0 && !protectedTelegramChat(entities, message.PeerID) {
+		unsupported = unsupportedTelegramMedia(message, !event.EditOnly)
+	}
+	if event.EditOnly && (message.EditDate == 0 || unsupported != nil) {
+		// Telegram can deliver reactions as an edit without an edit date.
+		// An edit to unsupported media must not replace its placeholder with a caption.
 		if hasReactions {
 			return core.Event{Reactions: []core.ReactionUpdate{reactionSummary(id, message.ID, reactions)}}
 		}
 		return core.Event{}
 	}
-	var media *core.Media
-	if attachment := nativeAttachment(message); attachment != nil {
-		media = &attachment.media
-	}
-	if media == nil && strings.TrimSpace(message.Message) == "" {
+	if media == nil && unsupported == nil && strings.TrimSpace(message.Message) == "" {
 		return core.Event{}
 	}
 	if hasReactions || event.History {
@@ -189,7 +198,7 @@ func (c *connection) messageEvent(ctx context.Context, entities tg.Entities, val
 	event.Message = &core.Message{
 		ID: strconv.Itoa(message.ID), Sequence: message.ID, ChatID: id, Text: message.Message, SenderID: chatID(from),
 		Sender: sender, Time: int64(message.Date), Outgoing: message.Out, Edited: event.EditOnly || message.EditDate > 0,
-		ReplyTo: replyQuote(message, id), Media: media,
+		ReplyTo: replyQuote(message, id), Media: media, Unsupported: unsupported,
 	}
 	if !event.History && !event.EditOnly {
 		if title := c.title(ctx, entities, message.PeerID); title != "" {

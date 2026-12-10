@@ -468,7 +468,7 @@ struct ConversationView: View {
         guard model.selection == chat.id, model.edits[chat.id] == nil, model.accountSheet == nil,
               !model.isViewingHistory, attachment == nil,
               model.drafts[chat.id, default: ""].isEmpty,
-              let message = model.messages.last(where: { $0.outgoing && $0.media == nil }) else { return false }
+              let message = model.messages.last(where: \.isEditableText) else { return false }
         return model.beginEdit(message.id, in: chat.id)
     }
 
@@ -616,14 +616,18 @@ private struct MessageBubble: View {
                                 viewportHeight: viewportHeight, preview: preview)
                         .id(media)
                 }
+                if let unsupported = message.unsupported {
+                    unsupportedContent(unsupported)
+                }
                 if !message.text.isEmpty {
                     Text(message.text)
                         .font(.system(size: 14))
                         .lineSpacing(2)
                         .fixedSize(horizontal: false, vertical: true)
                         .onTapGesture(count: 2, perform: reply)
-                        .accessibilityLabel(Text([displaySender, message.text, timeLabel]
-                            .filter { !$0.isEmpty }.joined(separator: ", ")))
+                        .accessibilityLabel(Text(message.unsupported == nil
+                            ? [displaySender, message.text, timeLabel].joined(separator: ", ")
+                            : message.text))
                 }
                 Text(timeLabel)
                     .font(.system(size: 10))
@@ -652,13 +656,41 @@ private struct MessageBubble: View {
         .contextMenu {
             Button("Rispondi", systemImage: "arrowshape.turn.up.left", action: onReply)
                 .disabled(!replyEnabled)
-            if !message.text.isEmpty { Button("Copia", systemImage: "doc.on.doc", action: copyMessage) }
-            if message.outgoing && message.media == nil {
+            if !message.text.isEmpty {
+                Button("Copia", systemImage: "doc.on.doc") { copy(message.text) }
+            }
+            if message.unsupported != nil {
+                Button("Copia ID messaggio", systemImage: "doc.on.doc") { copy(message.id) }
+            }
+            if message.isEditableText {
                 Button("Modifica", systemImage: "pencil", action: onEdit)
                     .disabled(!editEnabled)
             }
         }
         .accessibilityElement(children: .contain)
+    }
+
+    private func unsupportedContent(_ unsupported: UnsupportedMessage) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label(UnsupportedMessage.title, systemImage: "exclamationmark.bubble")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.primary)
+                .fixedSize(horizontal: false, vertical: true)
+                .onTapGesture(count: 2, perform: reply)
+            Text(message.id)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(Theme.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(Theme.paper.opacity(0.65), in: RoundedRectangle(cornerRadius: 6))
+        .help("Tipo: \(unsupported.kind)")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text([displaySender, UnsupportedMessage.title, timeLabel].joined(separator: ", ")))
+        .accessibilityValue(Text("ID \(message.id), tipo \(unsupported.kind)"))
+        .accessibilityAction(named: Text("Copia ID messaggio")) { copy(message.id) }
     }
 
     private func quotation(_ quote: MessageQuote) -> some View {
@@ -686,9 +718,9 @@ private struct MessageBubble: View {
         if replyEnabled { onReply() }
     }
 
-    private func copyMessage() {
+    private func copy(_ text: String) {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(message.text, forType: .string)
+        NSPasteboard.general.setString(text, forType: .string)
     }
 
     private var timeLabel: String {

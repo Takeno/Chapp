@@ -66,11 +66,19 @@ func (m Media) label(provider string) string {
 	}
 }
 
+const unsupportedMessagePreview = "Unsupported message"
+
 func (m Message) preview(provider string) string {
-	if m.Text != "" || m.Media == nil {
+	if m.Text != "" {
 		return m.Text
 	}
-	return m.Media.label(provider)
+	if m.Unsupported != nil {
+		return unsupportedMessagePreview
+	}
+	if m.Media != nil {
+		return m.Media.label(provider)
+	}
+	return ""
 }
 
 func identifyMedia(name string, data []byte) Media {

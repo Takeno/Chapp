@@ -20,6 +20,47 @@ type halfClosedConnection struct {
 
 func (c halfClosedConnection) Read(p []byte) (int, error) { return c.request.Read(p) }
 
+func TestUnsupportedMessageIPCContainsNativeIDAndKind(t *testing.T) {
+	store, err := core.OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.Apply(core.Event{Provider: "telegram", Message: &core.Message{ID: "135", ChatID: "room",
+		Unsupported: &core.UnsupportedMessage{Kind: "messageMediaPoll", Payload: []byte("private native bytes")}}}); err != nil {
+		t.Fatal(err)
+	}
+	engine := core.New("demo", store, map[string]core.Provider{"telegram": demo.New()})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	server, client := net.Pipe()
+	done := make(chan struct{})
+	go func() { defer close(done); serveClient(ctx, cancel, server, engine) }()
+	defer func() { client.Close(); <-done }()
+	if err := client.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	send, receive := json.NewEncoder(client), json.NewDecoder(client)
+	if err := send.Encode(core.Request{ID: "history", Method: "messages", Provider: "telegram", ChatID: "room", MessageID: "135"}); err != nil {
+		t.Fatal(err)
+	}
+	var response struct {
+		ID     string
+		Error  string
+		Result []struct {
+			ID          string
+			Unsupported map[string]json.RawMessage
+		}
+	}
+	if err := receive.Decode(&response); err != nil || response.ID != "history" || response.Error != "" || len(response.Result) != 1 {
+		t.Fatalf("unexpected IPC reply: %+v (%v)", response, err)
+	}
+	message := response.Result[0]
+	if message.ID != "135" || len(message.Unsupported) != 1 || string(message.Unsupported["kind"]) != `"messageMediaPoll"` {
+		t.Fatalf("unexpected unsupported message in IPC reply: %+v", message)
+	}
+}
+
 func TestMuteRequestCompletesAfterClientClosesInput(t *testing.T) {
 	store, err := core.OpenStore(t.TempDir())
 	if err != nil {
