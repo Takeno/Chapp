@@ -539,10 +539,12 @@ final class InboxModel {
         return true
     }
 
-    func cancelReply(in chat: ChatKey, token: UUID) {
+    @discardableResult
+    func cancelReply(in chat: ChatKey, token: UUID) -> Bool {
         guard selection == chat, edits[chat] == nil, replies[chat]?.token == token,
-              !sending.contains(chat) else { return }
+              !sending.contains(chat) else { return false }
         replies[chat] = nil
+        return true
     }
 
     @discardableResult

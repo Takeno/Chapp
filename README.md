@@ -40,14 +40,16 @@ Se un demone rimane attivo dopo la chiusura forzata dell’app, usa `make stop-l
 
 ## Comandi della finestra
 
-- **Esc** chiude la chat selezionata e conserva la bozza.
+- Se stai rispondendo a un messaggio, il primo **Esc** rimuove la citazione e il secondo chiude la chat. Senza una risposta attiva, **Esc** chiude subito la chat. La bozza resta salvata.
 - **⌘W** chiude la finestra. Chapp rimane attiva e continua a ricevere i messaggi.
 - Fai clic sull’icona nel Dock o usa **⌘0** in Chapp per riaprire la finestra.
 - **⌘Q** termina Chapp e richiede l’arresto del motore del profilo corrente.
 
 Per correggere un messaggio di testo inviato fai clic destro e scegli **Modifica**. Con il campo di scrittura vuoto e attivo, **↑** richiama il tuo ultimo messaggio. **Invio** conferma la modifica, la **×** la annulla. La bozza della chat rimane disponibile. I servizi possono rifiutare modifiche in base al tempo trascorso e ai permessi della chat.
 
-Per rispondere fai doppio clic su una bolla o scegli **Rispondi** dal menu contestuale. L’anteprima sopra il campo di scrittura identifica il messaggio citato. La **×** rimuove la citazione e conserva la bozza. **Copia** copia l’intero testo del messaggio.
+Per rispondere fai doppio clic su una bolla o scegli **Rispondi** dal menu contestuale. L’anteprima sopra il campo di scrittura identifica il messaggio citato. La **×** rimuove la citazione e conserva la bozza.
+
+Trascina il puntatore sul testo di un messaggio o di una didascalia e premi **⌘C** per copiare la parte selezionata. Nel menu contestuale trovi **Copia selezione** e **Copia** per l’intero testo. Un clic su un link web lo apre nel browser predefinito. Puoi anche scegliere **Copia link**. Chapp usa HTTPS per i domini senza protocollo esplicito.
 
 Fai clic sulla citazione dentro una risposta per centrare il messaggio originale ed evidenziarlo per 2,5 secondi. Se è fuori dagli ultimi 200 messaggi, Chapp carica una porzione della cronologia locale. **Vai ai più recenti** riporta in fondo alla chat. Se il messaggio manca dalla cache, Chapp lo segnala e conserva la posizione corrente.
 

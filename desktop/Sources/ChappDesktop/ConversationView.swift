@@ -86,6 +86,7 @@ struct ConversationView: View {
                     reactionPickerMessageID = nil
                     return true
                 }
+                if let reply, model.cancelReply(in: chat.id, token: reply.token) { return true }
                 model.select(nil)
                 return true
             }
@@ -720,11 +721,7 @@ private struct MessageBubble: View {
                     unsupportedContent(unsupported)
                 }
                 if !message.text.isEmpty {
-                    Text(message.text)
-                        .font(.system(size: 14))
-                        .lineSpacing(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .onTapGesture(count: 2, perform: reply)
+                    MessageText(text: message.text, viewportHeight: viewportHeight, actions: messageActions, reply: reply)
                         .accessibilityLabel(Text(message.unsupported == nil
                             ? [displaySender, message.text, timeLabel].joined(separator: ", ")
                             : message.text))
@@ -754,25 +751,32 @@ private struct MessageBubble: View {
         }
         .contentShape(RoundedRectangle(cornerRadius: 12))
         .contextMenu {
-            Button("Aggiungi reazione", systemImage: "face.smiling") { reactionPickerPresented = true }
-                .disabled(!reactEnabled)
-            Button("Rispondi", systemImage: "arrowshape.turn.up.left", action: onReply)
-                .disabled(!replyEnabled)
-            if !message.text.isEmpty {
-                Button("Copia", systemImage: "doc.on.doc") { copy(message.text) }
-            }
-            if message.unsupported != nil {
-                Button("Copia ID messaggio", systemImage: "doc.on.doc") { copy(message.id) }
-            }
-            if message.isEditableText {
-                Button("Modifica", systemImage: "pencil", action: onEdit)
-                    .disabled(!editEnabled)
+            ForEach(messageActions) { action in
+                Button(action.title, systemImage: action.symbol, action: action.perform)
+                    .disabled(!action.enabled)
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityAction(named: Text("Aggiungi reazione")) {
             if reactEnabled { reactionPickerPresented = true }
         }
+    }
+
+    private var messageActions: [MessageAction] {
+        var actions = [
+            MessageAction("Aggiungi reazione", "face.smiling", enabled: reactEnabled) { reactionPickerPresented = true },
+            MessageAction("Rispondi", "arrowshape.turn.up.left", enabled: replyEnabled, perform: onReply),
+        ]
+        if !message.text.isEmpty {
+            actions.append(MessageAction("Copia", "doc.on.doc") { copy(message.text) })
+        }
+        if message.unsupported != nil {
+            actions.append(MessageAction("Copia ID messaggio", "doc.on.doc") { copy(message.id) })
+        }
+        if message.isEditableText {
+            actions.append(MessageAction("Modifica", "pencil", enabled: editEnabled, perform: onEdit))
+        }
+        return actions
     }
 
     private func unsupportedContent(_ unsupported: UnsupportedMessage) -> some View {

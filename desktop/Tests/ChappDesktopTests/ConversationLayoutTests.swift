@@ -45,8 +45,22 @@ struct ConversationLayoutTests {
             }
         }
         #expect(rendered, "Loaded messages must be visible in the conversation")
+        let textViews = Self.messageTextViews(in: view)
+        #expect(textViews.count < model.messages.count, "Offscreen history should not require a text view per message")
+        let latest = try #require(textViews.first { $0.string == "Messaggio 200" })
+        #expect(latest.isSelectable && !latest.isEditable)
+        let selection = NSRange(location: 0, length: 9)
+        latest.setSelectedRange(selection)
+        latest.setMessage(latest.string)
+        #expect(latest.selectedRange() == selection)
         bridge.onDisconnect = nil
         _ = try? await bridge.request("quit-fixture", as: EmptyResult.self)
+    }
+
+    @MainActor
+    private static func messageTextViews(in view: NSView) -> [SelectableMessageText.TextView] {
+        if let text = view as? SelectableMessageText.TextView { return [text] }
+        return view.subviews.flatMap { messageTextViews(in: $0) }
     }
 
     private static let fixture = #"""

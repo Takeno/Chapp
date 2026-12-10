@@ -128,6 +128,42 @@ struct MessageComposerTests {
     }
 
     @Test @MainActor
+    func cancellingReplyConsumesOneEscapeWithoutDiscardingTheDraft() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let bridge = try makeBridge(in: directory)
+        let model = InboxModel(bridge: bridge)
+        model.start()
+        try await waitUntil { model.messages.last?.id == "outgoing" }
+
+        let chat = try #require(model.selectedChat)
+        model.drafts[chat.id] = "Prova risposta"
+        #expect(model.beginReply("incoming", in: chat.id))
+        let reply = try #require(model.replies[chat.id])
+
+        #expect(model.beginEdit("outgoing", in: chat.id))
+        let edit = try #require(model.edits[chat.id])
+        #expect(!model.cancelReply(in: chat.id, token: reply.token))
+        #expect(model.replies[chat.id]?.token == reply.token)
+        model.cancelEdit(in: chat.id, token: edit.token)
+
+        model.send(to: chat.id)
+        #expect(!model.cancelReply(in: chat.id, token: reply.token))
+        #expect(model.replies[chat.id]?.token == reply.token)
+        try await waitUntil { model.sendError == "Risposta rifiutata" }
+
+        #expect(model.cancelReply(in: chat.id, token: reply.token))
+        #expect(model.replies[chat.id] == nil)
+        #expect(model.selection == chat.id)
+        #expect(model.drafts[chat.id] == "Prova risposta")
+        #expect(!model.cancelReply(in: chat.id, token: reply.token))
+
+        bridge.onDisconnect = nil
+        _ = try? await bridge.request("quit-fixture", as: EmptyResult.self)
+    }
+
+    @Test @MainActor
     func replyKeepsDraftOnFailureAndSendsWithTheOriginalMessageID() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
