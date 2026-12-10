@@ -281,6 +281,9 @@ func (e *Engine) Handle(ctx context.Context, req Request) (any, error) {
 		if req.MessageID != "" {
 			return e.store.messagesAround(ctx, req.Provider, req.ChatID, req.MessageID)
 		}
+		if source, ok := p.(HistoryRequester); ok {
+			source.RequestHistory(req.ChatID)
+		}
 		return e.store.Messages(req.Provider, req.ChatID)
 	case "typing":
 		return struct{}{}, e.setTyping(ctx, req)

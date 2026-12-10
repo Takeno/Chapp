@@ -131,6 +131,10 @@ type MuteProvider interface {
 	SetMute(ctx context.Context, chatID string, until int64) error
 }
 
+// HistoryRequester schedules a bounded, asynchronous refresh on opening a chat.
+// Repeated requests for the same conversation should be coalesced.
+type HistoryRequester interface{ RequestHistory(chatID string) }
+
 // CachedChatReceiver supplies the provider's cached chat IDs before Run.
 // The provider can reconcile them after emitting the authenticated AccountID.
 type CachedChatReceiver interface {
