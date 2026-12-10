@@ -51,6 +51,12 @@ Per rispondere fai doppio clic su una bolla o scegli **Rispondi** dal menu conte
 
 Fai clic sulla citazione dentro una risposta per centrare il messaggio originale ed evidenziarlo per 2,5 secondi. Se è fuori dagli ultimi 200 messaggi, Chapp carica una porzione della cronologia locale. **Vai ai più recenti** riporta in fondo alla chat. Se il messaggio manca dalla cache, Chapp lo segnala e conserva la posizione corrente.
 
+### Reazioni
+
+Passa il puntatore su un messaggio e fai clic sulla faccina accanto alla bolla, oppure scegli **Aggiungi reazione** dal menu contestuale. Scegli una delle sei emoji rapide o usa **+** per cercare nel catalogo in italiano o inglese. Puoi anche fare clic su una reazione già presente sotto il messaggio per aggiungere la tua al conteggio.
+
+Una spunta indica la tua reazione. Fai clic di nuovo sulla stessa emoji per rimuoverla o scegline un’altra per sostituirla. Se il servizio rifiuta la scelta, Chapp mostra l’errore e mantiene la reazione precedente.
+
 ### Messaggi non supportati
 
 Chapp mostra **Unsupported message** e l’ID originale nella conversazione. Passa il puntatore sulla bolla per vedere il tipo nativo oppure scegli **Copia ID messaggio** dal menu contestuale. La cache locale `inbox.sqlite3` conserva il tipo nativo e, se disponibile entro 1 MiB per messaggio, il contenuto serializzato. Su WhatsApp usa il protobuf `waE2E.Message` con il contesto tecnico rimosso. Su Telegram usa l’oggetto media TL con l’identificatore del costruttore. Se il servizio consegna una versione supportata dello stesso messaggio, Chapp aggiorna la bolla e rimuove il payload diagnostico. Sono esclusi gli eventi di servizio, le modifiche a contenuto non supportato e i contenuti soggetti a restrizioni di condivisione, autodistruzione o visualizzazione singola.
@@ -152,7 +158,7 @@ Per un nuovo connettore aggiungi l’asserzione `var _ core.Provider = (*Provide
 
 ### Reazioni nel core
 
-Il comando `react` imposta **una reazione emoji standard per account e messaggio**. Ripetere la stessa scelta la mantiene, cambiarla sostituisce la precedente e `"emoji":""` la rimuove. Omettere `emoji` è un errore. Il motore risolve il messaggio originale nella conversazione indicata e salva la modifica dopo la conferma. Un rifiuto del servizio lascia intatto lo stato locale. Il client desktop può usare il contratto IPC descritto sotto. I controlli grafici per le reazioni restano fuori da questa modifica.
+Il comando `react` imposta **una reazione emoji standard per account e messaggio**. Ripetere la stessa scelta la mantiene, cambiarla sostituisce la precedente e `"emoji":""` la rimuove. Omettere `emoji` è un errore. Quando fai clic sulla tua reazione, il client desktop invia esplicitamente la stringa vuota. Il motore risolve il messaggio originale nella conversazione indicata e salva la modifica dopo la conferma. Un rifiuto del servizio lascia intatto lo stato locale.
 
 Ogni elemento di `Message.Reactions` riporta `emoji`, `count` e `mine`. Gli identificativi dei partecipanti rimangono privati nel motore. Il core riconosce una singola sequenza [Unicode Emoji 18.0](https://www.unicode.org/Public/18.0.0/emoji/emoji-test.txt) e unifica varianti come ❤ e ❤️. Per aggiornare i dati usa [lo script di generazione](scripts/reaction_emoji.py). La build include la [licenza Unicode](engine/core/internal/emoji/LICENSE.txt).
 

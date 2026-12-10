@@ -50,6 +50,24 @@ struct EmojiSuggestion: Identifiable, Equatable {
 }
 
 enum EmojiCatalog {
+    static let quickReactions = ["👍", "❤️", "😂", "😮", "😢", "🙏"].compactMap { byGlyph[$0] }
+
+    static func title(for glyph: String) -> String {
+        byGlyph[glyph]?.title ?? glyph
+    }
+
+    static func reactionChoices(for query: String) -> [EmojiSuggestion] {
+        let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.isEmpty {
+            let quick = Set(quickReactions.map(\.glyph))
+            return catalog.filter { !quick.contains($0.glyph) }
+        }
+        if let match = byGlyph[value] { return [match] }
+        return suggestions(for: value, limit: catalog.count)
+    }
+
+    private static let byGlyph = Dictionary(uniqueKeysWithValues: catalog.map { ($0.glyph, $0) })
+
     static func suggestions(for prefix: String, limit: Int = 6) -> [EmojiSuggestion] {
         let term = normalize(prefix)
         guard !term.isEmpty, limit > 0 else { return [] }

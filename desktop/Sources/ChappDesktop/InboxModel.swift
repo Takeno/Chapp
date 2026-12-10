@@ -61,6 +61,8 @@ final class InboxModel {
     var chatPreferenceError: String?
     private(set) var updatingChatPreferences: Set<ChatKey> = []
     private(set) var threadError: String?
+    var reactionError: String?
+    private var reacting: Set<ReactionTarget> = []
     private var sendErrors: [ChatKey: String] = [:]
     var sendError: String? { selection.flatMap { sendErrors[$0] } }
     private(set) var sending: Set<ChatKey> = []
@@ -88,6 +90,7 @@ final class InboxModel {
     @ObservationIgnored private var reconnect: Task<Void, Never>?
     @ObservationIgnored private var retryDelay = 1
     @ObservationIgnored private var threadRevision = UUID()
+    @ObservationIgnored private var threadReload: Task<Void, Never>?
     @ObservationIgnored private var quoteRevision = UUID()
     @ObservationIgnored private var dismissQuoteNotice: Task<Void, Never>?
     @ObservationIgnored private var markingRead: Set<ChatKey> = []
@@ -100,6 +103,11 @@ final class InboxModel {
     private struct ReadBackoff {
         let delay: Duration
         let retryAt: ContinuousClock.Instant
+    }
+
+    private struct ReactionTarget: Hashable {
+        let chat: ChatKey
+        let messageID: String
     }
 
     convenience init() {
@@ -194,10 +202,12 @@ final class InboxModel {
             stopTyping()
             hasOpenedSelection = userInitiated
             threadRevision = UUID()
+            threadReload = nil
             selection = key
             recentMessages = []
             resetQuoteNavigation()
             threadError = nil
+            reactionError = nil
             loadingMessages = key != nil
             if key != nil { reloadThread() }
         }
@@ -289,7 +299,10 @@ final class InboxModel {
         let revision = UUID()
         threadRevision = revision
         loadingMessages = true
-        Task {
+        threadReload = Task {
+            defer {
+                if threadRevision == revision { threadReload = nil }
+            }
             do {
                 let latest = try await bridge.request("messages", chat: selection, as: [Message].self)
                 guard threadRevision == revision else { return }
@@ -327,6 +340,41 @@ final class InboxModel {
             if hasSentMarker { message.lastSent = nil }
             if hasReadMarker { message.lastReadAt = nil }
             return message
+        }
+    }
+
+    func isReacting(to messageID: String, in chat: ChatKey) -> Bool {
+        reacting.contains(ReactionTarget(chat: chat, messageID: messageID))
+    }
+
+    func toggleReaction(_ emoji: String, messageID: String, in chat: ChatKey) async {
+        guard selection == chat, connectionError == nil, !emoji.isEmpty,
+              let message = messages.first(where: { $0.id == messageID }) else { return }
+        let target = ReactionTarget(chat: chat, messageID: messageID)
+        guard reacting.insert(target).inserted else { return }
+        defer { reacting.remove(target) }
+
+        reactionError = nil
+        // The engine uses fully qualified emoji. Match presentation variants when toggling.
+        let choice = emoji.replacingOccurrences(of: "\u{FE0F}", with: "")
+        let isMine = message.reactions.contains {
+            $0.mine && $0.emoji.replacingOccurrences(of: "\u{FE0F}", with: "") == choice
+        }
+        do {
+            _ = try await bridge.request("react", chat: chat, messageID: messageID,
+                                         emoji: isMine ? "" : emoji, as: EmptyResult.self)
+            guard selection == chat else { return }
+            reloadThread()
+            // A refresh from a concurrent change can supersede this request.
+            while selection == chat, let reload = threadReload { await reload.value }
+        } catch {
+            guard selection == chat else { return }
+            switch error {
+            case EngineBridge.Failure.stopped, EngineBridge.Failure.timeout:
+                reactionError = "Esito incerto. Controlla se la reazione è stata applicata prima di riprovare."
+            default:
+                reactionError = error.localizedDescription
+            }
         }
     }
 

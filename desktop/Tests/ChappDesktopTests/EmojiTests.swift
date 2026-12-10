@@ -51,6 +51,21 @@ struct EmojiTests {
         #expect(completion.selected == choices[0])
     }
 
+    @Test
+    func reactionPickerOffersUniqueQuickChoicesAndSearchableEmoji() {
+        let quick = EmojiCatalog.quickReactions
+        let additional = EmojiCatalog.reactionChoices(for: "")
+        let ids = (quick + additional).map(\.id)
+
+        #expect(quick.map(\.glyph) == ["👍", "❤️", "😂", "😮", "😢", "🙏"])
+        #expect(additional.contains { $0.glyph == "☕" })
+        #expect(Set(quick.map(\.id)).isDisjoint(with: additional.map(\.id)))
+        #expect(Set(ids).count == ids.count)
+        #expect(EmojiCatalog.reactionChoices(for: "  CAFFÈ  ").first?.glyph == "☕")
+        #expect(EmojiCatalog.reactionChoices(for: "❤️").map(\.glyph) == ["❤️"])
+        #expect(EmojiCatalog.reactionChoices(for: "zz0ignoto").isEmpty)
+    }
+
     @Test @MainActor
     func nativeComposerAcceptsEmojiAtTheCaretWithoutSubmitting() async throws {
         _ = NSApplication.shared

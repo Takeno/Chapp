@@ -15,6 +15,7 @@ struct ConversationView: View {
     @State private var visibleLatestID: String?
     @State private var laidOutLastID: String?
     @State private var highlightedMessageID: String?
+    @State private var reactionPickerMessageID: String?
     @State private var previewURL: URL?
     @State private var draggingFile = false
 
@@ -58,6 +59,7 @@ struct ConversationView: View {
             Rectangle().fill(Theme.frame).frame(height: 1)
             thread
             quoteNavigationStatus
+            reactionStatus
             composer
         }
         .background(Theme.paper)
@@ -80,6 +82,10 @@ struct ConversationView: View {
                 model.attachPastedImage(from: NSPasteboard.general.pasteboardItems, in: chat.id)
             }, editLatest: editLatest) {
                 guard model.selection == chat.id, model.accountSheet == nil else { return false }
+                if reactionPickerMessageID != nil {
+                    reactionPickerMessageID = nil
+                    return true
+                }
                 model.select(nil)
                 return true
             }
@@ -211,6 +217,7 @@ struct ConversationView: View {
                                               highlighted: highlightedMessageID == message.id,
                                               editEnabled: !submitting && (edit == nil || edit?.messageID == message.id),
                                               replyEnabled: edit == nil && !submitting,
+                                              reactionPickerPresented: reactionPicker(for: message.id),
                                               onEdit: { editMessage(message.id) },
                                               onReply: { replyToMessage(message.id) },
                                               onOpenQuote: openQuote, preview: { url in
@@ -310,6 +317,46 @@ struct ConversationView: View {
                 .padding(.horizontal, 26)
                 .frame(maxWidth: 850, alignment: .leading)
         }
+    }
+
+    @ViewBuilder
+    private var reactionStatus: some View {
+        if let error = model.reactionError {
+            HStack(spacing: 8) {
+                Label(error, systemImage: "exclamationmark.circle")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button {
+                    model.reactionError = nil
+                } label: {
+                    Image(systemName: "xmark")
+                        .frame(width: 26, height: 26)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Chiudi l’avviso sulle reazioni")
+                .accessibilityLabel("Chiudi l’avviso sulle reazioni")
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(Theme.warning)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 3)
+            .background(Theme.list, in: RoundedRectangle(cornerRadius: 9))
+            .padding(.horizontal, 26)
+            .frame(maxWidth: 850)
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    private func reactionPicker(for messageID: String) -> Binding<Bool> {
+        Binding(get: { reactionPickerMessageID == messageID }, set: { presented in
+            if presented {
+                composerEmoji.dismiss()
+                composerFocused = false
+                reactionPickerMessageID = messageID
+            } else if reactionPickerMessageID == messageID {
+                reactionPickerMessageID = nil
+            }
+        })
     }
 
     private func dateDivider(_ time: Int64) -> some View {
@@ -548,18 +595,25 @@ private struct MessageBubble: View {
     let grouped: Bool
     let viewportHeight: CGFloat
     @State private var avatarIsVisible = false
+    @State private var reactionActionHovered = false
+    @FocusState private var reactionActionFocused: Bool
     let highlighted: Bool
     let editEnabled: Bool
     let replyEnabled: Bool
+    @Binding var reactionPickerPresented: Bool
     let onEdit: () -> Void
     let onReply: () -> Void
     let onOpenQuote: (String) -> Void
     let preview: (URL) -> Void
 
+    private var reactEnabled: Bool {
+        model.connectionError == nil && !model.isReacting(to: message.id, in: chat)
+    }
+
     var body: some View {
-        HStack(alignment: .bottom, spacing: 8) {
+        HStack(alignment: .messageBubbleBottom, spacing: 8) {
             if message.outgoing {
-                Spacer(minLength: 75)
+                Spacer(minLength: 43)
             } else if grouped {
                 Color.clear.frame(width: 25, height: 1).accessibilityHidden(true)
             } else if let avatarID = message.avatarID, !avatarID.isEmpty {
@@ -579,7 +633,19 @@ private struct MessageBubble: View {
                 Avatar(name: displaySender, size: 25)
             }
             VStack(alignment: message.outgoing ? .trailing : .leading, spacing: 4) {
-                bubble
+                HStack(spacing: 4) {
+                    if message.outgoing { reactionAction }
+                    bubble
+                    if !message.outgoing { reactionAction }
+                }
+                .contentShape(Rectangle())
+                .onHover { reactionActionHovered = $0 }
+                .alignmentGuide(.messageBubbleBottom) { $0[.bottom] }
+                if !message.reactions.isEmpty {
+                    MessageReactionChips(reactions: message.reactions, outgoing: message.outgoing,
+                                         maxWidth: BubbleWidth.limit, action: react)
+                        .disabled(!reactEnabled)
+                }
                 if let receipt = message.receiptLabel {
                     Text(receipt)
                         .font(.system(size: 11, weight: .medium))
@@ -588,7 +654,41 @@ private struct MessageBubble: View {
                         .padding(.trailing, 4)
                 }
             }
-            if !message.outgoing { Spacer(minLength: 75) }
+            if !message.outgoing { Spacer(minLength: 43) }
+        }
+        .onDisappear {
+            if reactionPickerPresented { reactionPickerPresented = false }
+        }
+    }
+
+    private var reactionAction: some View {
+        let visible = reactionActionHovered || reactionActionFocused || reactionPickerPresented
+        let label = "Aggiungi reazione"
+        return Button {
+            reactionPickerPresented.toggle()
+        } label: {
+            Image(systemName: "face.smiling")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(reactionPickerPresented ? Theme.accent : Theme.secondary)
+                .frame(width: 28, height: 28)
+                .background(reactionPickerPresented ? Theme.selection : Theme.list, in: Circle())
+                .overlay(Circle().strokeBorder(Theme.frame, lineWidth: 1))
+                .opacity(visible ? 1 : 0)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .focused($reactionActionFocused)
+        .allowsHitTesting(visible)
+        .disabled(!reactEnabled)
+        .help(label)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier("reaction-picker-\(message.id)")
+        .popover(isPresented: $reactionPickerPresented, arrowEdge: .top) {
+            MessageReactionPicker(
+                selected: Set(message.reactions.filter(\.mine).map(\.emoji)),
+                onChoose: react
+            )
+            .onExitCommand { reactionPickerPresented = false }
         }
     }
 
@@ -654,6 +754,8 @@ private struct MessageBubble: View {
         }
         .contentShape(RoundedRectangle(cornerRadius: 12))
         .contextMenu {
+            Button("Aggiungi reazione", systemImage: "face.smiling") { reactionPickerPresented = true }
+                .disabled(!reactEnabled)
             Button("Rispondi", systemImage: "arrowshape.turn.up.left", action: onReply)
                 .disabled(!replyEnabled)
             if !message.text.isEmpty {
@@ -668,6 +770,9 @@ private struct MessageBubble: View {
             }
         }
         .accessibilityElement(children: .contain)
+        .accessibilityAction(named: Text("Aggiungi reazione")) {
+            if reactEnabled { reactionPickerPresented = true }
+        }
     }
 
     private func unsupportedContent(_ unsupported: UnsupportedMessage) -> some View {
@@ -718,6 +823,12 @@ private struct MessageBubble: View {
         if replyEnabled { onReply() }
     }
 
+    private func react(_ emoji: String) {
+        guard reactEnabled else { return }
+        reactionPickerPresented = false
+        Task { await model.toggleReaction(emoji, messageID: message.id, in: chat) }
+    }
+
     private func copy(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
@@ -734,12 +845,21 @@ private struct MessageBubble: View {
     }
 }
 
+private extension VerticalAlignment {
+    private enum MessageBubbleBottom: AlignmentID {
+        static func defaultValue(in dimensions: ViewDimensions) -> CGFloat { dimensions[.bottom] }
+    }
+
+    static let messageBubbleBottom = VerticalAlignment(MessageBubbleBottom.self)
+}
 
 private struct BubbleWidth: Layout {
+    static let limit: CGFloat = 470
+
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard let bubble = subviews.first else { return .zero }
         let natural = bubble.sizeThatFits(.unspecified)
-        let width = min(natural.width, proposal.width ?? 470, 470)
+        let width = min(natural.width, proposal.width ?? Self.limit, Self.limit)
         return bubble.sizeThatFits(ProposedViewSize(width: width, height: nil))
     }
 

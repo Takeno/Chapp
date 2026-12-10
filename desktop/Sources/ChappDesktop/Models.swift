@@ -94,6 +94,14 @@ struct Message: Decodable, Identifiable {
     let unsupported: UnsupportedMessage?
     var lastSent: Bool?
     var lastReadAt: Int64?
+    private let reactionSummary: [MessageReaction]?
+
+    var reactions: [MessageReaction] { reactionSummary ?? [] }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, sender, text, time, outgoing, avatarID, edited, replyTo, media, unsupported, lastSent, lastReadAt
+        case reactionSummary = "reactions"
+    }
 
     var preview: String {
         if !text.isEmpty { return text }
@@ -110,6 +118,25 @@ struct Message: Decodable, Identifiable {
             if lastReadAt == -1 { return "Letto" }
         }
         return lastSent == true ? "Inviato" : nil
+    }
+}
+
+struct MessageReaction: Decodable, Equatable, Identifiable {
+    let emoji: String
+    let count: Int
+    let mine: Bool
+
+    var id: String { emoji }
+
+    private enum CodingKeys: String, CodingKey {
+        case emoji, count, mine
+    }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        emoji = try fields.decode(String.self, forKey: .emoji)
+        count = try fields.decode(Int.self, forKey: .count)
+        mine = try fields.decodeIfPresent(Bool.self, forKey: .mine) ?? false
     }
 }
 
