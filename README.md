@@ -1,6 +1,6 @@
 # Chapp
 
-Client macOS per riunire le conversazioni WhatsApp e Telegram in un’inbox nativa. La modalità predefinita è **Live**, con un account personale per servizio. Il profilo demo usa dati separati.
+Client macOS per riunire le conversazioni WhatsApp, Telegram e Discord in un’inbox nativa. La modalità predefinita è **Live**, con un account personale per servizio. Il profilo demo usa dati separati.
 
 ## Avvio rapido
 
@@ -20,6 +20,19 @@ Apri **Account** e scegli il servizio.
 
 - **WhatsApp** — Sul telefono scegli **Dispositivi collegati → Collega un dispositivo** e inquadra il QR mostrato da Chapp. Il connettore usa la libreria non ufficiale [whatsmeow](https://github.com/tulir/whatsmeow).
 - **Telegram** — Con l’app configurata, accedi con numero di telefono, codice di verifica ed eventuale password 2FA. Chapp riutilizza la sessione Telegram ai successivi avvii.
+- **Discord** — Scegli **Accetta e collega**, poi inquadra il QR con l’app Discord sul telefono e conferma l’accesso. Scansiona solo il codice mostrato sul tuo Mac. Non servono chiavi da inserire in `.env.local`.
+
+### Discord sul Mac
+
+**Il collegamento è facoltativo e non ufficiale. Discord può limitare, sospendere o chiudere l’account anche per l’uso del token personale in un altro client.** Il filtro amici non elimina questo rischio. Consulta la [guida di sicurezza di Discord](https://discord.com/safety/360044104071-tips-against-spam-and-hacking) e la [ricerca sul rischio di sospensione](tasks/discord-ban-risk.md).
+
+Il motore sul Mac comunica con Discord via HTTPS e WebSocket, senza passare da Beeper, Matrix o altri servizi di sincronizzazione. Il QR usa una chiave temporanea e il motore controlla che l’impronta ricevuta corrisponda alla chiave prima di mostrarlo. La sessione è salvata nel Portachiavi locale per profilo. Se Discord richiede un CAPTCHA o altre verifiche, Chapp interrompe l’accesso. Controlla l’app ufficiale prima di riprovare.
+
+- Chapp mostra solo DM individuali già aperti con amici confermati. Per iniziare una nuova conversazione, aprila prima in Discord. Il Gateway dell’account può consegnare anche dati di server, gruppi e altri contatti. Chapp li filtra sul Mac e non importa quei messaggi nella cache.
+- Al collegamento Chapp richiede fino a 30 messaggi per ciascuna delle 10 chat più recenti. Per le altre chat richiede la stessa quantità alla prima apertura. I messaggi importati non generano notifiche. I messaggi successivi arrivano in tempo reale.
+- Puoi scrivere, rispondere e modificare testi fino a 2.000 unità UTF-16. Chapp ricontrolla l’amicizia su Discord prima di ogni invio e modifica. Se la verifica fallisce, l’operazione si ferma. Le chat vengono nascoste quando l’amicizia è revocata o la connessione viene meno.
+- Letture, silenziamento e chat fissate restano locali. Chapp mostra quando l’amico scrive, senza trasmettere la tua digitazione. Allegati e reazioni Discord non sono disponibili. I messaggi senza testo possono apparire come non supportati.
+- **Account → Discord → Scollega Discord** interrompe il collegamento e rimuove la sessione dal Portachiavi. La cronologia resta nella cache SQLite locale, in chiaro, nascosta dall’inbox. Per revocare anche la sessione sul servizio, usa la gestione dei dispositivi in Discord.
 
 ### Configurare Telegram alla compilazione
 
@@ -32,7 +45,7 @@ TELEGRAM_API_HASH=
 
 Esci da Chapp con **⌘Q** ed esegui `make live` per ricompilare e avviare l’app, oppure `make build` per creare soltanto il bundle. Dopo ogni modifica delle chiavi ricompila e riapri Chapp. Il client aggiorna automaticamente il demone residente alla prima connessione con la nuova configurazione.
 
-Puoi anche esportare entrambe le variabili prima della build. La coppia nell’ambiente di compilazione ha precedenza sul file. L’ID deve essere un intero positivo a 32 bit e l’hash deve contenere 32 cifre esadecimali. Con entrambi i valori vuoti rimangono disponibili WhatsApp e la demo. Una configurazione parziale o malformata interrompe la build.
+Puoi anche esportare entrambe le variabili prima della build. La coppia nell’ambiente di compilazione ha precedenza sul file. L’ID deve essere un intero positivo a 32 bit e l’hash deve contenere 32 cifre esadecimali. Con entrambi i valori vuoti rimangono disponibili WhatsApp, Discord e la demo. Una configurazione parziale o malformata interrompe la build.
 
 Il binario `chappd` contiene le credenziali Telegram, estraibili da chiunque disponga del bundle. Il file `.env.local` rimane nella cartella del progetto. Le credenziali precedentemente salvate nel Portachiavi rimangono lì e la nuova versione usa quelle incorporate.
 
@@ -97,7 +110,7 @@ Per inviare uno sticker usa la graffetta o trascina il file `.tgs` nella chat Te
 
 Al primo avvio live di Chapp.app, consenti le notifiche di macOS. Puoi modificare la scelta e la visibilità delle anteprime in **Impostazioni di Sistema → Notifiche → Chapp**. Quando la finestra è visibile e attiva, Chapp silenzia banner e suono della conversazione aperta. In secondo piano, con la finestra ridotta a icona o dopo **⌘W**, anche la conversazione selezionata può generare avvisi se le sue notifiche sono attive. Fai clic sull’avviso per riaprire la conversazione. Cronologia importata, modifiche, duplicati e messaggi propri restano silenziosi. La demo verifica gli eventi locali senza chiedere il permesso o mostrare banner.
 
-Fai clic destro su una chat WhatsApp o Telegram. Nel sottomenu **Silenzia** scegli **1 ora**, **8 ore**, **1 settimana** o **Sempre**. La campanella barrata accanto al titolo indica che la chat è silenziata. Scegli **Riattiva notifiche** dal menu della chat per ripristinare banner e suono. Chapp sincronizza il silenziamento con il servizio. Il badge sul Dock include tutti i messaggi da leggere di WhatsApp e Telegram, comprese le chat silenziate. Si aggiorna anche a finestra chiusa e scompare quando il totale torna a zero.
+Fai clic destro su una chat WhatsApp o Telegram. Nel sottomenu **Silenzia** scegli **1 ora**, **8 ore**, **1 settimana** o **Sempre**. La campanella barrata accanto al titolo indica che la chat è silenziata. Scegli **Riattiva notifiche** dal menu della chat per ripristinare banner e suono. Chapp sincronizza il silenziamento con il servizio. Il badge sul Dock include tutti i messaggi da leggere delle chat visibili, comprese le chat silenziate. Si aggiorna anche a finestra chiusa e scompare quando il totale torna a zero.
 
 **Inviato** compare sotto l’ultimo messaggio accettato dal servizio. Nelle chat private WhatsApp e Telegram, **Letto alle HH:mm** compare sotto l’ultimo messaggio con lettura confermata dal destinatario. Se è anche l’ultimo invio, compare soltanto la conferma di lettura. Se il servizio conferma la lettura ma l’ora è sconosciuta, compare **Letto**. Chapp usa l’ora locale del Mac. Le letture parziali nei gruppi sono escluse.
 
@@ -119,8 +132,8 @@ ChappDesktop (SwiftUI) ── JSON su stdio ── chapp ── socket Unix ─�
                                                         engine/core + SQLite
                                                                     │
                                                   core.Provider
-                                                       ┌────────────┴────────────┐
-                                                   whatsmeow                  gotd/td
+                                                       ┌────────────┼────────────┐
+                                                   whatsmeow     gotd/td     Discord
 ```
 
 | Percorso | Responsabilità |
@@ -128,6 +141,7 @@ ChappDesktop (SwiftUI) ── JSON su stdio ── chapp ── socket Unix ─�
 | `desktop/Sources/ChappDesktop/` | Viste e stato dell’inbox, DTO del contratto e trasporto asincrono. |
 | `engine/core/` | Contratti dei provider, identità dell’account, cronologia, reazioni, presenza temporanea e coda persistente delle letture. |
 | `engine/providers/whatsapp/` e `engine/providers/telegram/` | Login, sessioni, sincronizzazione recente, conversione di eventi e ID nativi. |
+| `engine/providers/discord/` | Accesso QR, Portachiavi, Gateway, filtro amici e messaggi privati di testo. |
 | `engine/core/demo/` | Dati di esempio e risposta locale attraverso il contratto dei provider. |
 | `engine/host/` | Composizione dei connettori, ciclo di vita, socket e client IPC leggero. |
 
@@ -152,7 +166,7 @@ Un connettore che riceve conferme per i messaggi in uscita pubblica `Event.Read`
 
 I connettori pubblicano `Event.Mute` con l’ID della chat e `Until` durante la sincronizzazione e quando il servizio segnala nuovi valori. Il valore `0` riattiva le notifiche, `-1` indica un silenziamento senza scadenza e un valore positivo indica la scadenza in secondi Unix.
 
-Il core gestisce scadenza della digitazione, coda persistente e nuovi tentativi delle letture. La demo conferma le richieste in locale. Le foto profilo (`AvatarProvider`) e la presenza globale (`AvailabilityProvider`) rimangono estensioni facoltative.
+Il core gestisce scadenza della digitazione, coda persistente e nuovi tentativi delle letture. La demo e Discord confermano letture e silenziamento in locale. Discord usa `ChatAccess` per controllare anche i dati in cache e `HistoryRequester` per importare le chat su richiesta. Le foto profilo (`AvatarProvider`) e la presenza globale (`AvailabilityProvider`) rimangono estensioni facoltative.
 
 I connettori che gestiscono allegati implementano `MediaProvider` con `SendMedia` e `DownloadMedia`. La UI riceve i metadati in `Message.Media` e la didascalia in `Message.Text`. Il motore conserva separatamente i riferimenti privati necessari al download. Solo i metadati pubblici attraversano il canale JSON.
 
@@ -197,7 +211,7 @@ Una risposta di errore contiene `error` al posto di `result`. Un'interruzione du
 
 ## Dati e limiti del POC
 
-Il percorso predefinito è `~/Library/Application Support/Chapp/{demo,live}/`. Contiene cache, socket e sessioni con permessi riservati all’utente macOS. Il testo dei messaggi, le foto profilo, gli allegati nella cache `media/` e i file di sessione sono salvati su disco senza cifratura applicativa. Per usare un’altra coppia di account, assegna a `CHAPP_DATA_DIR` una directory separata prima dell’avvio. Il core associa ogni rete del profilo alla prima identità autenticata.
+Il percorso predefinito è `~/Library/Application Support/Chapp/{demo,live}/`. Contiene cache, socket e sessioni con permessi riservati all’utente macOS. Il testo dei messaggi, le foto profilo, gli allegati nella cache `media/` e i file di sessione sono salvati su disco senza cifratura applicativa. Per usare altri account, assegna a `CHAPP_DATA_DIR` una directory separata prima dell’avvio. Il core associa ogni rete del profilo alla prima identità autenticata.
 
 WhatsApp importa fino a 30 giorni di cronologia resa disponibile dal telefono. Telegram prova a caricare fino a 40 chat principali e 20 archiviate, con 30 messaggi per chat e un limite di 45 secondi per la sincronizzazione iniziale. Chiamate, cancellazioni sincronizzate e avvio automatico al login sono fuori da questa versione. WhatsApp può cambiare il protocollo dei dispositivi collegati.
 
@@ -206,6 +220,13 @@ WhatsApp importa fino a 30 giorni di cronologia resa disponibile dal telefono. T
 ```sh
 make test
 make smoke
+```
+
+I test Discord di `make test` usano dati sintetici e server simulati. Due verifiche facoltative controllano separatamente il collegamento anonimo a Discord fino alla ricezione del QR, senza mostrarlo, e il Portachiavi con una voce di prova rimossa al termine.
+
+```sh
+go -C engine/providers/discord test -tags discord_probe -run TestAnonymousQRNegotiation -count=1
+go -C engine/providers/discord test -tags discord_keychain_probe -run TestIsolatedKeychainRoundTrip -count=1
 ```
 
 Lo smoke test richiede Python 3 e usa una directory temporanea. Verifica invio di testo e allegati, aggiunta, sostituzione e rimozione delle reazioni, recupero dalla cache, indicatore di digitazione, risposta asincrona, lettura, distacco del client e ripristino dopo un riavvio completo del demone. Riporta l’RSS del solo engine demo.
