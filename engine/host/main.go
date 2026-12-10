@@ -1,4 +1,4 @@
-// chappd owns both protocol sessions and the SQLite cache.
+// chappd owns the protocol sessions and the SQLite cache.
 package main
 
 import (
@@ -13,6 +13,7 @@ import (
 
 	"chapp/core"
 	"chapp/core/demo"
+	"chapp/discord"
 	"chapp/host/internal/profile"
 	"chapp/telegram"
 	"chapp/whatsapp"
@@ -47,6 +48,7 @@ func serve(p profile.Profile) error {
 		providers["telegram"] = demo.New()
 		providers["whatsapp"] = demo.New()
 	} else {
+		providers["discord"] = discord.New(filepath.Join(p.Dir, "discord"))
 		providers["telegram"] = telegram.New(filepath.Join(p.Dir, "telegram"))
 		providers["whatsapp"] = whatsapp.New(filepath.Join(p.Dir, "whatsapp"))
 	}

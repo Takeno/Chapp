@@ -69,7 +69,7 @@ struct InboxView: View {
                 .frame(width: 26, height: 1)
                 .accessibilityHidden(true)
 
-            ForEach(Provider.allCases) { provider in
+            ForEach(model.availableProviders) { provider in
                 railButton(provider.name, selected: model.providerFilter == provider) {
                     model.filter(by: provider)
                 } content: {
@@ -82,7 +82,7 @@ struct InboxView: View {
 
             Spacer()
             Menu {
-                ForEach(Provider.allCases) { provider in
+                ForEach(model.availableProviders) { provider in
                     Button("Gestisci \(provider.name)…") { model.manage(provider) }
                 }
             } label: {
@@ -318,7 +318,7 @@ struct InboxView: View {
                 Spacer()
                 if model.snapshot?.mode == .live {
                     Menu {
-                        ForEach(Provider.allCases) { provider in
+                        ForEach(model.availableProviders) { provider in
                             Button(provider.name) { model.manage(provider) }
                         }
                     } label: {
@@ -357,9 +357,9 @@ struct InboxView: View {
             VStack {
                 if model.snapshot?.mode == .live, model.snapshot?.chats.isEmpty == true {
                     EmptyPanel(symbol: "link", title: "Collega i tuoi account",
-                               message: "Apri WhatsApp o Telegram per vedere lo stato della connessione e completare l’accesso.")
+                               message: "Scegli un servizio per collegare il tuo account.")
                     HStack {
-                        ForEach(Provider.allCases) { provider in
+                        ForEach(model.availableProviders) { provider in
                             Button(provider.name) { model.manage(provider) }
                                 .buttonStyle(.bordered)
                         }
@@ -487,7 +487,7 @@ private struct ChatRow: View {
             Button("1 settimana") { mute(for: 7 * 24 * 3_600) }
             Button("Sempre") { changePreference(.mutedUntil(-1)) }
         } label: {
-            Label("Silenzia", systemImage: "bell.slash")
+            Label(chat.provider == .discord ? "Silenzia in Chapp" : "Silenzia", systemImage: "bell.slash")
         }
         .disabled(pending)
 
@@ -495,7 +495,7 @@ private struct ChatRow: View {
             Button {
                 changePreference(.mutedUntil(0))
             } label: {
-                Label("Riattiva notifiche", systemImage: "bell")
+                Label(chat.provider == .discord ? "Riattiva notifiche in Chapp" : "Riattiva notifiche", systemImage: "bell")
             }
             .disabled(pending)
         }

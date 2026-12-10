@@ -18,14 +18,21 @@ struct ChatTests {
         #expect(historicalMessage.hasMessageChanges(since: group))
     }
 
-    @Test(arguments: [Provider.telegram, .whatsapp])
-    func readAcknowledgmentUsesTheSameGateForBothServices(provider: Provider) throws {
+    @Test(arguments: [Provider.telegram, .whatsapp, .discord])
+    func readAcknowledgmentUsesTheSameGateForAllServices(provider: Provider) throws {
         let baseline = try chat(typing: "null", revision: 3, provider: provider)
         let unread = try chat(typing: "null", revision: 3, provider: provider, unread: 2)
         let pendingHorizon = try chat(typing: "null", revision: 3, provider: provider, needsReadSync: true)
         #expect(!baseline.awaitsReadAcknowledgment)
         #expect(unread.awaitsReadAcknowledgment)
         #expect(pendingHorizon.awaitsReadAcknowledgment)
+    }
+
+    @Test
+    func missingTimestampsHaveNoDateOrTimeLabel() {
+        #expect(ChatTime.inbox(0).isEmpty)
+        #expect(ChatTime.day(0).isEmpty)
+        #expect(ChatTime.clock(0).isEmpty)
     }
 
     @Test

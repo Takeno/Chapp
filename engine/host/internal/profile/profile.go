@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 )
 
-// Version 13 supports synced chat notification settings and local chat pins.
-const ProtocolVersion = 14
+// Version 15 adds an opt-in Discord account to live snapshots.
+const ProtocolVersion = 15
 
 // BuildConfig is the non-secret fingerprint shared by a matching client and daemon.
 var BuildConfig string

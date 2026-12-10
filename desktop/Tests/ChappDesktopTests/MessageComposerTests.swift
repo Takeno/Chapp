@@ -12,6 +12,7 @@ struct MessageComposerTests {
         let model = InboxModel(bridge: bridge)
         model.start()
         try await waitUntil { model.messages.last?.id == "outgoing" }
+        #expect(model.availableProviders == [.whatsapp, .telegram])
 
         let chat = try #require(model.selectedChat)
         let id = "8391046275820416435"

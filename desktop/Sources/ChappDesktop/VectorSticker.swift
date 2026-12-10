@@ -13,6 +13,7 @@ extension MessageMedia {
         case .telegram: isTGS && size > 0 && size <= StickerDecoder.maxCompressedBytes
         case .whatsapp: kind == .sticker && (mime == "image/webp" || mime == "application/was")
             && size >= 0 && size <= WebPSticker.byteLimit
+        case .discord: false
         }
     }
 }

@@ -3,6 +3,7 @@ import Foundation
 enum Provider: String, CaseIterable, Codable, Hashable, Identifiable {
     case whatsapp
     case telegram
+    case discord
 
     var id: String { rawValue }
 
@@ -10,8 +11,13 @@ enum Provider: String, CaseIterable, Codable, Hashable, Identifiable {
         switch self {
         case .whatsapp: "WhatsApp"
         case .telegram: "Telegram"
+        case .discord: "Discord"
         }
     }
+
+    var supportsMedia: Bool { self != .discord }
+    var supportsReactions: Bool { self != .discord }
+    var sendsTyping: Bool { self != .discord }
 }
 
 struct Account: Decodable, Identifiable {
@@ -188,7 +194,8 @@ enum ChatTime {
     }
 
     static func clock(_ seconds: Int64) -> String {
-        date(seconds).formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).locale(locale))
+        guard seconds > 0 else { return "" }
+        return date(seconds).formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).locale(locale))
     }
 
     static func inbox(_ seconds: Int64) -> String {
@@ -200,6 +207,7 @@ enum ChatTime {
     }
 
     static func day(_ seconds: Int64) -> String {
+        guard seconds > 0 else { return "" }
         let date = date(seconds)
         if Calendar.current.isDateInToday(date) { return "Oggi" }
         if Calendar.current.isDateInYesterday(date) { return "Ieri" }

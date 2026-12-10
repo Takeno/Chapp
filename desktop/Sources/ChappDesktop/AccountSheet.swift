@@ -12,6 +12,10 @@ struct AccountSheet: View {
 
     private var account: Account? { model.account(provider) }
     private var challenge: String? { account?.challenge }
+    private var isDiscord: Bool { provider == .discord && model.snapshot?.mode == .live }
+    private var needsDiscordConsent: Bool { isDiscord && account?.state == "auth" && challenge == "connect" }
+    private var isDiscordQRCode: Bool { isDiscord && account?.state == "auth" && challenge == "qr" }
+    private var accountActionDisabled: Bool { model.submittingAccount || model.connectionError != nil }
     private var isEnteringLogin: Bool {
         guard provider == .telegram, model.snapshot?.mode == .live, account?.state == "auth" else {
             return false
@@ -49,13 +53,31 @@ struct AccountSheet: View {
 
             HStack {
                 Spacer()
-                Button("Chiudi") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
+                if isDiscordQRCode {
+                    Button("Annulla") { model.authenticate("disconnect", provider: provider) }
+                        .keyboardShortcut(.cancelAction)
+                        .disabled(accountActionDisabled)
+                    if model.connectionError != nil {
+                        Button("Chiudi") { dismiss() }
+                    }
+                } else {
+                    Button("Chiudi") { dismiss() }
+                        .keyboardShortcut(.cancelAction)
+                }
                 if isEnteringLogin {
                     Button(actionLabel, action: submit)
                         .buttonStyle(.borderedProminent)
                         .keyboardShortcut(.defaultAction)
                         .disabled(!canSubmit)
+                } else if needsDiscordConsent && model.connectionError == nil {
+                    Button("Accetta e collega") { model.authenticate("connect", provider: provider) }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(accountActionDisabled)
+                } else if canDisconnectDiscord {
+                    Button("Scollega Discord", role: .destructive) {
+                        model.authenticate("disconnect", provider: provider)
+                    }
+                    .disabled(accountActionDisabled)
                 } else if model.connectionError != nil {
                     Button("Riprova") { model.requestRefresh() }
                         .buttonStyle(.borderedProminent)
@@ -66,6 +88,7 @@ struct AccountSheet: View {
         .frame(width: 414)
         .background(Theme.paper)
         .foregroundStyle(Theme.primary)
+        .interactiveDismissDisabled(isDiscordQRCode && model.connectionError == nil)
         .onChange(of: challenge, initial: true) { _, _ in
             input = ""
             inputFocused = isEnteringLogin
@@ -78,6 +101,10 @@ struct AccountSheet: View {
 
     private var statusTitle: String {
         if model.snapshot?.mode == .demo { return "Modalità demo" }
+        if needsDiscordConsent { return "Da collegare" }
+        if isDiscordQRCode { return "Conferma dal telefono" }
+        if isDiscord && account?.state == "offline" { return "Temporaneamente offline" }
+        if isDiscord && account?.state == "error" { return "Connessione interrotta" }
         return switch account?.state {
         case "ready": "Collegato"
         case "auth": "Accesso richiesto"
@@ -93,8 +120,11 @@ struct AccountSheet: View {
     private var content: some View {
         if model.snapshot?.mode == .demo {
             description("La demo usa conversazioni di esempio. Avvia la modalità Live per collegare il tuo account \(provider.name).")
+        } else if isDiscord {
+            discordContent
         } else if account?.state == "auth", challenge == "qr" {
-            qrContent
+            description("Sul telefono, apri WhatsApp e vai in Dispositivi collegati. Tocca Collega un dispositivo e inquadra questo codice.")
+            qrCode
         } else if isEnteringLogin {
             loginForm
         } else if account?.state == "connecting" || (model.snapshot == nil && model.connectionError == nil) {
@@ -114,14 +144,53 @@ struct AccountSheet: View {
         }
     }
 
+    private var canDisconnectDiscord: Bool {
+        guard isDiscord, model.connectionError == nil, let state = account?.state else { return false }
+        return ["ready", "offline", "connecting", "error"].contains(state)
+    }
+
+    @ViewBuilder
+    private var discordContent: some View {
+        if needsDiscordConsent {
+            Label("Chapp usa un’integrazione non ufficiale. Discord può sospendere il tuo account, anche in modo permanente.",
+                  systemImage: "exclamationmark.triangle")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Theme.warning)
+                .fixedSize(horizontal: false, vertical: true)
+            description("Chapp si collega direttamente a Discord da questo Mac e salva la sessione nel Portachiavi. Vedrai solo le conversazioni individuali con gli amici.")
+            if let detail = accountDetail { description(detail) }
+        } else if isDiscordQRCode {
+            description("Sul telefono, apri Discord, tocca il profilo e apri le Impostazioni. Scegli Scansiona codice QR, inquadra il codice qui sotto e conferma l’accesso sul telefono.")
+            qrCode
+        } else {
+            switch account?.state {
+            case "connecting":
+                HStack(spacing: 9) {
+                    ProgressView().controlSize(.small)
+                    description(accountDetail ?? "Chapp si sta collegando a Discord.")
+                }
+            case "ready":
+                description(accountDetail ?? "Le conversazioni individuali con gli amici appaiono nella posta in arrivo.")
+                description("Lo stato di lettura e il silenziamento valgono solo in Chapp.")
+            case "offline":
+                if let detail = accountDetail { description(detail) }
+                description("Chapp riproverà a collegarsi automaticamente.")
+            default:
+                description(accountDetail ?? "L’account Discord non è ancora disponibile.")
+            }
+            if canDisconnectDiscord {
+                description("Scollegando Discord, rimuovi la sessione dal Portachiavi. Chapp conserva la cronologia locale e la nasconde dalla posta in arrivo.")
+            }
+        }
+    }
+
     private var accountDetail: String? {
         guard let detail = account?.detail, !detail.isEmpty else { return nil }
         return detail
     }
 
     @ViewBuilder
-    private var qrContent: some View {
-        description("Sul telefono, apri WhatsApp e vai in Dispositivi collegati. Tocca Collega un dispositivo e inquadra questo codice.")
+    private var qrCode: some View {
         if let payload = accountDetail, let image = QRCode.image(for: payload) {
             Image(decorative: image, scale: 1)
                 .interpolation(.none)
@@ -133,7 +202,7 @@ struct AccountSheet: View {
                 .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.frame))
                 .frame(maxWidth: .infinity)
                 .accessibilityHidden(false)
-                .accessibilityLabel("Codice QR per collegare WhatsApp")
+                .accessibilityLabel("Codice QR per collegare \(provider.name)")
         } else {
             ProgressView().controlSize(.small)
                 .frame(maxWidth: .infinity)

@@ -54,29 +54,9 @@ struct ConversationView: View {
     private var submitting: Bool { edit?.saving ?? model.sending.contains(chat.id) }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            Rectangle().fill(Theme.frame).frame(height: 1)
-            thread
-            quoteNavigationStatus
-            reactionStatus
-            composer
-        }
+        attachmentDropTarget
         .background(Theme.paper)
         .quickLookPreview($previewURL)
-        .dropDestination(for: URL.self) { urls, _ in
-            guard edit == nil, !submitting, urls.count == 1, let url = urls.first, url.isFileURL else { return false }
-            attach(url)
-            return true
-        } isTargeted: { draggingFile = $0 }
-        .overlay {
-            if draggingFile && edit == nil && !submitting {
-                RoundedRectangle(cornerRadius: 14)
-                    .strokeBorder(Theme.accent, style: StrokeStyle(lineWidth: 2, dash: [7]))
-                    .padding(7)
-                    .allowsHitTesting(false)
-            }
-        }
         .background {
             ConversationKeys(isFocused: composerFocused, emoji: composerEmoji, pasteImage: {
                 model.attachPastedImage(from: NSPasteboard.general.pasteboardItems, in: chat.id)
@@ -109,6 +89,35 @@ struct ConversationView: View {
         .onDisappear { model.stopTyping(for: chat.id) }
     }
 
+    @ViewBuilder
+    private var attachmentDropTarget: some View {
+        let content = VStack(spacing: 0) {
+            header
+            Rectangle().fill(Theme.frame).frame(height: 1)
+            thread
+            quoteNavigationStatus
+            reactionStatus
+            composer
+        }
+        if chat.provider.supportsMedia {
+            content.dropDestination(for: URL.self) { urls, _ in
+                guard edit == nil, !submitting, urls.count == 1, let url = urls.first, url.isFileURL else { return false }
+                attach(url)
+                return true
+            } isTargeted: { draggingFile = $0 }
+            .overlay {
+                if draggingFile && edit == nil && !submitting {
+                    RoundedRectangle(cornerRadius: 14)
+                        .strokeBorder(Theme.accent, style: StrokeStyle(lineWidth: 2, dash: [7]))
+                        .padding(7)
+                        .allowsHitTesting(false)
+                }
+            }
+        } else {
+            content
+        }
+    }
+
     private var readCandidate: ReadCandidate? {
         guard windowState == .key, model.isForeground, model.accountSheet == nil, model.hasOpenedSelection,
               model.connectionError == nil, !model.loadingMessages, !model.loadingQuotedMessage,
@@ -132,7 +141,7 @@ struct ConversationView: View {
     }
 
     private var canSignalTyping: Bool {
-        composerFocused && windowState == .key && model.isForeground && model.accountSheet == nil
+        chat.provider.sendsTyping && composerFocused && windowState == .key && model.isForeground && model.accountSheet == nil
             && model.connectionError == nil && model.account(chat.provider)?.state == "ready"
             && edit == nil && !model.sending.contains(chat.id)
     }
@@ -210,7 +219,7 @@ struct ConversationView: View {
                                     && previous?.avatarID == message.avatarID
                                     && previous?.outgoing == message.outgoing
                                     && message.time - (previous?.time ?? 0) < 300
-                                if newDay {
+                                if newDay && message.time > 0 {
                                     dateDivider(message.time)
                                 }
                                 MessageBubble(message: message, chat: chat.id, model: model, grouped: grouped,
@@ -322,7 +331,7 @@ struct ConversationView: View {
 
     @ViewBuilder
     private var reactionStatus: some View {
-        if let error = model.reactionError {
+        if chat.provider.supportsReactions, let error = model.reactionError {
             HStack(spacing: 8) {
                 Label(error, systemImage: "exclamationmark.circle")
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -408,7 +417,7 @@ struct ConversationView: View {
                     .padding(.leading, 7)
             }
             HStack(alignment: .bottom, spacing: 4) {
-                if edit == nil {
+                if chat.provider.supportsMedia && edit == nil {
                     AttachButton(onPick: attach).disabled(submitting)
                 }
                 EmojiPickerButton(emoji: composerEmoji) { composerFocused = true }
@@ -608,7 +617,7 @@ private struct MessageBubble: View {
     let preview: (URL) -> Void
 
     private var reactEnabled: Bool {
-        model.connectionError == nil && !model.isReacting(to: message.id, in: chat)
+        chat.provider.supportsReactions && model.connectionError == nil && !model.isReacting(to: message.id, in: chat)
     }
 
     var body: some View {
@@ -635,14 +644,14 @@ private struct MessageBubble: View {
             }
             VStack(alignment: message.outgoing ? .trailing : .leading, spacing: 4) {
                 HStack(spacing: 4) {
-                    if message.outgoing { reactionAction }
+                    if chat.provider.supportsReactions && message.outgoing { reactionAction }
                     bubble
-                    if !message.outgoing { reactionAction }
+                    if chat.provider.supportsReactions && !message.outgoing { reactionAction }
                 }
                 .contentShape(Rectangle())
                 .onHover { reactionActionHovered = $0 }
                 .alignmentGuide(.messageBubbleBottom) { $0[.bottom] }
-                if !message.reactions.isEmpty {
+                if chat.provider.supportsReactions && !message.reactions.isEmpty {
                     MessageReactionChips(reactions: message.reactions, outgoing: message.outgoing,
                                          maxWidth: BubbleWidth.limit, action: react)
                         .disabled(!reactEnabled)
@@ -712,7 +721,7 @@ private struct MessageBubble: View {
                             ? "Vai al messaggio originale" : "Vai al messaggio originale di \(quote.sender)")
                         .accessibilityValue(quote.preview)
                 }
-                if let media = message.media {
+                if chat.provider.supportsMedia, let media = message.media {
                     MediaBubble(chat: chat, messageID: message.id, media: media, transfer: model.mediaTransfer,
                                 viewportHeight: viewportHeight, preview: preview)
                         .id(media)
@@ -723,15 +732,17 @@ private struct MessageBubble: View {
                 if !message.text.isEmpty {
                     MessageText(text: message.text, viewportHeight: viewportHeight, actions: messageActions, reply: reply)
                         .accessibilityLabel(Text(message.unsupported == nil
-                            ? [displaySender, message.text, timeLabel].joined(separator: ", ")
+                            ? [displaySender, message.text, timeLabel].filter { !$0.isEmpty }.joined(separator: ", ")
                             : message.text))
                 }
-                Text(timeLabel)
-                    .font(.system(size: 10))
-                    .monospacedDigit()
-                    .foregroundStyle(Theme.secondary)
-                    .accessibilityHidden(true)
-                    .allowsHitTesting(false)
+                if !timeLabel.isEmpty {
+                    Text(timeLabel)
+                        .font(.system(size: 10))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.secondary)
+                        .accessibilityHidden(true)
+                        .allowsHitTesting(false)
+                }
             }
             .padding(.horizontal, 11)
             .padding(.vertical, 7)
@@ -757,16 +768,22 @@ private struct MessageBubble: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityAction(named: Text("Aggiungi reazione")) {
-            if reactEnabled { reactionPickerPresented = true }
+        .accessibilityActions {
+            if chat.provider.supportsReactions {
+                Button("Aggiungi reazione") { reactionPickerPresented = true }
+                    .disabled(!reactEnabled)
+            }
         }
     }
 
     private var messageActions: [MessageAction] {
-        var actions = [
-            MessageAction("Aggiungi reazione", "face.smiling", enabled: reactEnabled) { reactionPickerPresented = true },
-            MessageAction("Rispondi", "arrowshape.turn.up.left", enabled: replyEnabled, perform: onReply),
-        ]
+        var actions: [MessageAction] = []
+        if chat.provider.supportsReactions {
+            actions.append(MessageAction("Aggiungi reazione", "face.smiling", enabled: reactEnabled) {
+                reactionPickerPresented = true
+            })
+        }
+        actions.append(MessageAction("Rispondi", "arrowshape.turn.up.left", enabled: replyEnabled, perform: onReply))
         if !message.text.isEmpty {
             actions.append(MessageAction("Copia", "doc.on.doc") { copy(message.text) })
         }
@@ -797,7 +814,8 @@ private struct MessageBubble: View {
         .background(Theme.paper.opacity(0.65), in: RoundedRectangle(cornerRadius: 6))
         .help("Tipo: \(unsupported.kind)")
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text([displaySender, UnsupportedMessage.title, timeLabel].joined(separator: ", ")))
+        .accessibilityLabel(Text([displaySender, UnsupportedMessage.title, timeLabel]
+            .filter { !$0.isEmpty }.joined(separator: ", ")))
         .accessibilityValue(Text("ID \(message.id), tipo \(unsupported.kind)"))
         .accessibilityAction(named: Text("Copia ID messaggio")) { copy(message.id) }
     }
@@ -840,7 +858,8 @@ private struct MessageBubble: View {
 
     private var timeLabel: String {
         let time = ChatTime.clock(message.time)
-        return message.edited == true ? "modificato · \(time)" : time
+        guard message.edited == true else { return time }
+        return time.isEmpty ? "modificato" : "modificato · \(time)"
     }
 
     private var displaySender: String {

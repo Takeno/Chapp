@@ -34,7 +34,7 @@ struct ChappApp: App {
                 Button("Aggiorna messaggi") { model.requestRefresh() }
                     .keyboardShortcut("r")
                 Divider()
-                ForEach(Provider.allCases) { provider in
+                ForEach(model.availableProviders) { provider in
                     Button("Account \(provider.name)…") { model.manage(provider) }
                 }
             }

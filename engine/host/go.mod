@@ -4,6 +4,7 @@ go 1.26.0
 
 require (
 	chapp/core v0.0.0
+	chapp/discord v0.0.0
 	chapp/telegram v0.0.0
 	chapp/whatsapp v0.0.0
 )
@@ -62,6 +63,8 @@ require (
 )
 
 replace chapp/core => ../core
+
+replace chapp/discord => ../providers/discord
 
 replace chapp/whatsapp => ../providers/whatsapp
 

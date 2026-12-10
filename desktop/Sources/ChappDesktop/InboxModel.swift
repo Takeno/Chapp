@@ -129,6 +129,10 @@ final class InboxModel {
 
     var pinnedChats: [Chat] { (snapshot?.chats ?? []).filter(\.isPinned) }
 
+    var availableProviders: [Provider] {
+        snapshot?.mode == .live ? Provider.allCases : [.whatsapp, .telegram]
+    }
+
     func nextMuteExpiration(after now: Date) -> Date? {
         snapshot?.chats.lazy.compactMap { $0.muteExpiration(after: now) }.min()
     }
@@ -247,7 +251,7 @@ final class InboxModel {
     }
 
     func composerEdited(_ chat: ChatKey) {
-        guard selection == chat, isForeground, accountSheet == nil, connectionError == nil,
+        guard chat.provider.sendsTyping, selection == chat, isForeground, accountSheet == nil, connectionError == nil,
               account(chat.provider)?.state == "ready", !sending.contains(chat) else { return }
         if typingChat != chat {
             stopTyping()
@@ -348,7 +352,7 @@ final class InboxModel {
     }
 
     func toggleReaction(_ emoji: String, messageID: String, in chat: ChatKey) async {
-        guard selection == chat, connectionError == nil, !emoji.isEmpty,
+        guard chat.provider.supportsReactions, selection == chat, connectionError == nil, !emoji.isEmpty,
               let message = messages.first(where: { $0.id == messageID }) else { return }
         let target = ReactionTarget(chat: chat, messageID: messageID)
         guard reacting.insert(target).inserted else { return }
@@ -482,7 +486,7 @@ final class InboxModel {
     }
 
     private func canAttach(in chat: ChatKey) -> Bool {
-        selection == chat && edits[chat] == nil && !sending.contains(chat)
+        chat.provider.supportsMedia && selection == chat && edits[chat] == nil && !sending.contains(chat)
     }
 
     func send(to chat: ChatKey) {
@@ -644,6 +648,10 @@ final class InboxModel {
             if previousMode == nil || recovered { bridge.setForeground(isForeground) }
             if previousMode != latest.mode {
                 select(nil)
+                if latest.mode == .demo {
+                    if providerFilter == .discord { providerFilter = nil }
+                    if accountSheet == .discord { accountSheet = nil }
+                }
                 drafts.removeAll()
                 attachments.removeAll()
                 sendErrors.removeAll()
