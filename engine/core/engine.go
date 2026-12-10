@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -209,12 +210,24 @@ type Request struct {
 	FileName   string   `json:"fileName,omitempty"`
 }
 
+// ChatAccess lets a provider withdraw access to cached conversations when its
+// live permissions change. Implementations must be safe for concurrent use.
+type ChatAccess interface{ AllowsChat(chatID string) bool }
+
+func allowed(p Provider, id string) bool {
+	access, restricted := p.(ChatAccess)
+	return !restricted || access.AllowsChat(id)
+}
+
 func (e *Engine) Handle(ctx context.Context, req Request) (any, error) {
 	if req.Method == "snapshot" {
 		chats, err := e.store.Chats()
 		if err != nil {
 			return nil, err
 		}
+		chats = slices.DeleteFunc(chats, func(c ChatRow) bool {
+			return !allowed(e.providers[c.Provider], c.ID)
+		})
 		e.mu.Lock()
 		e.decorateLocked(chats)
 		accounts := make([]Account, 0, len(e.accounts))
@@ -228,6 +241,9 @@ func (e *Engine) Handle(ctx context.Context, req Request) (any, error) {
 	p, ok := e.providers[req.Provider]
 	if !ok {
 		return nil, errors.New("Rete sconosciuta")
+	}
+	if req.Method != "auth" && !allowed(p, req.ChatID) {
+		return nil, errors.New("Conversazione non disponibile per questo account")
 	}
 	switch req.Method {
 	case "avatar":

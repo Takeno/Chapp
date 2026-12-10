@@ -139,3 +139,34 @@ func TestNewNetworkActivity(t *testing.T) {
 		t.Fatalf("read beyond visible message: %+v", row)
 	}
 }
+
+type restrictedNetwork struct {
+	*testNetwork
+	allowed bool
+}
+
+func (p *restrictedNetwork) AllowsChat(id string) bool { return p.allowed && id == "room" }
+
+func TestChatAccessAlsoGuardsCache(t *testing.T) {
+	store, err := core.OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.Apply(core.Event{Provider: "restricted", Chat: &core.Chat{ID: "room", Title: "Friend"}}); err != nil {
+		t.Fatal(err)
+	}
+	p := &restrictedNetwork{testNetwork: &testNetwork{}}
+	engine := core.New("live", store, map[string]core.Provider{"restricted": p})
+	for _, allowed := range []bool{false, true, false} {
+		p.allowed = allowed
+		result, err := engine.Handle(t.Context(), core.Request{Method: "snapshot"})
+		if err != nil || (len(result.(core.Snapshot).Chats) == 1) != allowed {
+			t.Fatalf("access=%v snapshot=%v err=%v", allowed, result, err)
+		}
+		_, err = engine.Handle(t.Context(), core.Request{Method: "messages", Provider: "restricted", ChatID: "room"})
+		if (err == nil) != allowed {
+			t.Fatalf("access=%v messages error=%v", allowed, err)
+		}
+	}
+}
